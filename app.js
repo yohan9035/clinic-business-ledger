@@ -725,6 +725,16 @@ document.querySelector("#logout").addEventListener("click",async()=>{
   await db.auth.signOut();
   leaveApp();
 });
+// A mail link that expired or was already used comes back with an error in the address.
+const linkParams = new URLSearchParams(location.hash.slice(1) + "&" + location.search.slice(1));
+if(linkParams.get("error") || linkParams.get("error_code")){
+  const expired = /expired|invalid/i.test((linkParams.get("error_code") || "") + (linkParams.get("error_description") || ""));
+  recovering = false;
+  history.replaceState(null,"",pageAddress);
+  setAuthMode("login", expired
+    ? "메일 링크가 만료되었거나 이미 사용되었습니다. 다시 요청해 주세요."
+    : "메일 링크를 처리하지 못했습니다. 다시 시도해 주세요.");
+}
 if(!db){
   setAuthMode("login","서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.");
   authSubmit.disabled = true;
