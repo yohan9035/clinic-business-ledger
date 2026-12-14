@@ -19,18 +19,13 @@ function normalize(raw){
   };
 }
 let data = normalize(null);
-let storageOK = true;
+// Data saved in this browser before accounts existed; offered for transfer on first sign-in.
+let localData = null;
 try {
   const saved = localStorage.getItem(storageKey);
-  if (saved) {
-    try { data = normalize(JSON.parse(saved)); }
-    catch {
-      // Keep the unreadable copy instead of overwriting it on the next save.
-      localStorage.setItem(storageKey + "-unreadable-" + Date.now(), saved);
-      storageOK = false;
-    }
-  }
-} catch { storageOK = false; }
+  if (saved) localData = normalize(JSON.parse(saved));
+} catch { localData = null; }
+const hasContent = d => Boolean(d && (Object.keys(d.entries).length || d.rules.length || Object.keys(d.tax).length));
 let year = currentYear;
 let month = currentMonth;
 let tab = "entry";
@@ -42,12 +37,44 @@ const safe = value => String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt
 const digits = value => value.replace(/\D/g,"").slice(0,13);
 const stamp = (y,m) => y*12+m-1;
 const key = (y,m) => y+"-"+m;
+// Cloud saving: changes are grouped and sent to Supabase shortly after typing stops.
+let user = null;
+let saveTimer = null;
+let saving = false;
+let dirty = false;
 function save(){
-  try { localStorage.setItem(storageKey,JSON.stringify(data)); storageOK = true; }
-  catch { storageOK = false; }
-  document.querySelector("#storage").textContent = storageOK ? "이 브라우저에 자동 저장" : "저장 실패 · 브라우저 저장 공간 확인";
+  if(!user) return;
+  dirty = true;
+  setStatus("저장 중…");
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush,700);
 }
-if (!storageOK) document.querySelector("#storage").textContent = "기존 데이터를 불러오지 못했습니다";
+async function flush(){
+  clearTimeout(saveTimer);
+  if(!user || !dirty) return;
+  if(saving){ saveTimer = setTimeout(flush,300); return; }
+  saving = true;
+  dirty = false;
+  const owner = user.id;
+  let error;
+  try {
+    ({error} = await db.from("ledgers").upsert({user_id:owner,data,updated_at:new Date().toISOString()}));
+  } catch(problem) { error = problem; }
+  saving = false;
+  if(!user || user.id !== owner) return;
+  if(error){
+    dirty = true;
+    setStatus("저장 실패 · 인터넷 연결을 확인하세요");
+    saveTimer = setTimeout(flush,5000);
+  } else if(dirty){
+    saveTimer = setTimeout(flush,300);
+  } else {
+    setStatus("클라우드에 저장됨");
+  }
+}
+window.addEventListener("beforeunload",event=>{
+  if(dirty || saving){ flush(); event.preventDefault(); event.returnValue = ""; }
+});
 function recurring(y,m,i){
   const time = stamp(y,m);
   return data.rules.find(rule => rule.slot===i && rule.start<=time && (rule.end===null || time<=rule.end));
@@ -559,6 +586,160 @@ importFile.addEventListener("change",async()=>{
   data = normalize(parsed);
   save();
   render();
-  if(storageOK) setStatus("백업을 불러왔습니다");
 });
-render();
+
+// ---------- 회원가입 · 로그인 ----------
+const config = window.LEDGER_CONFIG || {};
+const db = window.supabase && config.supabaseUrl && config.supabaseKey
+  ? window.supabase.createClient(config.supabaseUrl, config.supabaseKey)
+  : null;
+const authForm = document.querySelector("#authForm");
+const authEmail = document.querySelector("#authEmail");
+const authPassword = document.querySelector("#authPassword");
+const authMessage = document.querySelector("#authMessage");
+const authSubmit = document.querySelector("#authSubmit");
+const toggleMode = document.querySelector("#toggleMode");
+const forgot = document.querySelector("#forgot");
+const pageAddress = location.origin + location.pathname;
+const authModes = {
+  login:{title:"로그인",hint:"가계부를 보려면 로그인하세요.",button:"로그인",email:true,password:true,toggle:"처음이신가요? 회원가입",next:"signup",forgot:true},
+  signup:{title:"회원가입",hint:"이메일과 8자 이상 비밀번호로 가입하세요.",button:"가입하기",email:true,password:true,toggle:"이미 계정이 있나요? 로그인",next:"login",forgot:false},
+  reset:{title:"비밀번호 재설정",hint:"가입한 이메일로 재설정 링크를 보내 드립니다.",button:"재설정 메일 보내기",email:true,password:false,toggle:"로그인으로 돌아가기",next:"login",forgot:false},
+  newpass:{title:"새 비밀번호 설정",hint:"앞으로 사용할 새 비밀번호를 입력하세요.",button:"비밀번호 변경",email:false,password:true,toggle:"",next:"login",forgot:false}
+};
+let authMode = "login";
+let recovering = /type=recovery/.test(location.hash + location.search);
+function setAuthMode(mode, message = ""){
+  authMode = mode;
+  const m = authModes[mode];
+  document.querySelector("#authTitle").textContent = m.title;
+  document.querySelector("#authHint").textContent = m.hint;
+  document.querySelector("#emailField").hidden = !m.email;
+  document.querySelector("#passwordField").hidden = !m.password;
+  authPassword.autocomplete = mode === "login" ? "current-password" : "new-password";
+  authSubmit.textContent = m.button;
+  toggleMode.textContent = m.toggle;
+  toggleMode.hidden = !m.toggle;
+  forgot.hidden = !m.forgot;
+  showAuthMessage(message);
+}
+function showAuthMessage(message, ok = false){
+  authMessage.textContent = message;
+  authMessage.classList.toggle("ok", ok);
+}
+function koreanError(error){
+  const text = String(error?.message || error || "");
+  if(/invalid login credentials/i.test(text)) return "이메일 또는 비밀번호가 맞지 않습니다.";
+  if(/email not confirmed/i.test(text)) return "가입 확인 메일의 링크를 먼저 눌러 주세요.";
+  if(/already registered|already been registered|already exists/i.test(text)) return "이미 가입된 이메일입니다. 로그인해 주세요.";
+  if(/rate limit|too many|security purposes/i.test(text)) return "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.";
+  if(/password/i.test(text) && /(short|least|weak)/i.test(text)) return "비밀번호를 8자 이상, 더 복잡하게 정해 주세요.";
+  if(/fetch|network|failed to/i.test(text)) return "서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.";
+  return "문제가 생겼습니다. (" + text + ")";
+}
+toggleMode.addEventListener("click",()=>setAuthMode(authModes[authMode].next));
+forgot.addEventListener("click",()=>setAuthMode("reset"));
+authForm.addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(!db) return showAuthMessage("서버 연결 설정이 아직 끝나지 않았습니다.");
+  const email = authEmail.value.trim();
+  const password = authPassword.value;
+  const m = authModes[authMode];
+  if(m.email && !/^\S+@\S+\.\S+$/.test(email)) return showAuthMessage("이메일 주소를 확인해 주세요.");
+  if(m.password && password.length < 8) return showAuthMessage("비밀번호는 8자 이상이어야 합니다.");
+  authSubmit.disabled = true;
+  showAuthMessage("처리 중…", true);
+  try {
+    if(authMode === "login"){
+      const {error} = await db.auth.signInWithPassword({email,password});
+      if(error) throw error;
+      showAuthMessage("");
+    } else if(authMode === "signup"){
+      const {data:result,error} = await db.auth.signUp({email,password,options:{emailRedirectTo:pageAddress}});
+      if(error) throw error;
+      if(!result.session){
+        setAuthMode("login");
+        authEmail.value = email;
+        showAuthMessage("확인 메일을 보냈습니다. 메일의 링크를 누른 뒤 로그인해 주세요.", true);
+      }
+    } else if(authMode === "reset"){
+      const {error} = await db.auth.resetPasswordForEmail(email,{redirectTo:pageAddress});
+      if(error) throw error;
+      showAuthMessage("가입된 이메일이라면 재설정 링크가 발송됩니다. 메일함을 확인해 주세요.", true);
+    } else if(authMode === "newpass"){
+      const {data:result,error} = await db.auth.updateUser({password});
+      if(error) throw error;
+      recovering = false;
+      history.replaceState(null,"",pageAddress);
+      authPassword.value = "";
+      await enterApp(result.user);
+    }
+  } catch(error) {
+    showAuthMessage(koreanError(error));
+  } finally {
+    authSubmit.disabled = false;
+  }
+});
+async function enterApp(account){
+  if(user?.id === account.id) return;
+  user = account;
+  showAuthMessage("가계부를 불러오는 중…", true);
+  const {data:row,error} = await db.from("ledgers").select("data").eq("user_id",account.id).maybeSingle();
+  if(user?.id !== account.id) return;
+  if(error){
+    user = null;
+    showAuthMessage("가계부를 불러오지 못했습니다. 잠시 후 다시 로그인해 주세요. (" + error.message + ")");
+    return;
+  }
+  if(row){
+    data = normalize(row.data);
+  } else {
+    const transfer = hasContent(localData) && confirm("이 브라우저에 저장된 기존 가계부가 있습니다. 내 계정으로 옮길까요?");
+    data = transfer ? localData : normalize(null);
+    save();
+  }
+  authPassword.value = "";
+  showAuthMessage("");
+  document.querySelector("#accountEmail").textContent = account.email || "";
+  document.body.classList.remove("signed-out");
+  tab = "entry";
+  render();
+  if(!dirty) setStatus("클라우드에 저장됨");
+}
+function leaveApp(){
+  user = null;
+  dirty = false;
+  clearTimeout(saveTimer);
+  data = normalize(null);
+  view.innerHTML = "";
+  document.body.classList.add("signed-out");
+  setAuthMode("login");
+}
+document.querySelector("#logout").addEventListener("click",async()=>{
+  if(dirty || saving){
+    setStatus("저장 중…");
+    while(saving) await new Promise(r=>setTimeout(r,100));
+    await flush();
+    if(dirty && !confirm("아직 저장되지 않은 내용이 있습니다. 그래도 로그아웃할까요?")) return;
+  }
+  await db.auth.signOut();
+  leaveApp();
+});
+if(!db){
+  setAuthMode("login","서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.");
+  authSubmit.disabled = true;
+} else {
+  db.auth.onAuthStateChange((event,session)=>{
+    // Supabase advises not to wait on its own calls inside this callback.
+    setTimeout(()=>{
+      if(event === "PASSWORD_RECOVERY" || (recovering && session)){
+        recovering = true;
+        document.body.classList.add("signed-out");
+        setAuthMode("newpass");
+        return;
+      }
+      if(session?.user) enterApp(session.user);
+      else if(event === "SIGNED_OUT" || user) leaveApp();
+    },0);
+  });
+}

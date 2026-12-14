@@ -1,0 +1,29 @@
+-- 사업자가계부: 회원별 가계부 저장 테이블
+-- Supabase 대시보드 → SQL Editor 에 통째로 붙여넣고 Run 을 누르세요. (한 번만)
+
+create table if not exists public.ledgers (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now(),
+  -- 한 사람의 데이터가 비정상적으로 커지는 것을 막습니다 (약 1MB).
+  constraint ledgers_data_size check (pg_column_size(data) < 1000000)
+);
+
+-- 보안 규칙(RLS): 로그인한 사람은 자기 가계부만 읽고 쓸 수 있습니다.
+alter table public.ledgers enable row level security;
+
+drop policy if exists "본인 가계부 읽기" on public.ledgers;
+create policy "본인 가계부 읽기" on public.ledgers
+  for select to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "본인 가계부 만들기" on public.ledgers;
+create policy "본인 가계부 만들기" on public.ledgers
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "본인 가계부 수정" on public.ledgers;
+create policy "본인 가계부 수정" on public.ledgers
+  for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
