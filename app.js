@@ -554,40 +554,9 @@ view.addEventListener("change",event=>{
   save();
   document.querySelector("#taxResult").innerHTML=taxOutput();
 });
-// Backup: save everything to a file, or replace the current data with a saved file.
 function setStatus(message){
   document.querySelector("#storage").textContent = message;
 }
-document.querySelector("#exportData").addEventListener("click",()=>{
-  const today = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul"}).format(new Date());
-  const file = new Blob([JSON.stringify({app:"clinic-business-ledger",version:1,savedAt:new Date().toISOString(),...data},null,2)],{type:"application/json"});
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(file);
-  link.download = "택스차트-백업-" + today + ".json";
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-  setStatus("백업 파일을 저장했습니다");
-});
-const importFile = document.querySelector("#importFile");
-document.querySelector("#importData").addEventListener("click",()=>importFile.click());
-importFile.addEventListener("change",async()=>{
-  const file = importFile.files[0];
-  importFile.value = "";
-  if(!file) return;
-  let parsed;
-  try { parsed = JSON.parse(await file.text()); } catch { parsed = null; }
-  if(!isObject(parsed) || !isObject(parsed.entries) || !Array.isArray(parsed.rules) || !isObject(parsed.tax)){
-    setStatus("백업 파일 형식이 올바르지 않습니다");
-    return;
-  }
-  if(!confirm("지금 이 브라우저에 있는 내용을 백업 파일 내용으로 바꿉니다. 계속할까요?")) return;
-  data = normalize(parsed);
-  save();
-  render();
-});
-
 // ---------- 회원가입 · 로그인 ----------
 const config = window.LEDGER_CONFIG || {};
 const db = window.supabase && config.supabaseUrl && config.supabaseKey
