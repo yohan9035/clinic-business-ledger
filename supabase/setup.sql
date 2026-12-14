@@ -9,6 +9,10 @@ create table if not exists public.ledgers (
   constraint ledgers_data_size check (pg_column_size(data) < 1000000)
 );
 
+-- 로그인한 사용자에게 표 사용 권한을 줍니다. (어느 줄을 볼 수 있는지는 아래 RLS가 정합니다)
+grant usage on schema public to authenticated;
+grant select, insert, update on table public.ledgers to authenticated;
+
 -- 보안 규칙(RLS): 로그인한 사람은 자기 가계부만 읽고 쓸 수 있습니다.
 alter table public.ledgers enable row level security;
 
