@@ -250,7 +250,7 @@ function summaryCells(s){
 function overview(){
   const {rows}=yearLedger(year);
   const total=annual(rows);
-  return heading(year+"년 연간 현황","월별 매출과 비용으로 한의원의 손익을 확인하세요.",'<button class="primary" data-tab="entry">월별 입력</button>')+
+  return heading(year+"년 연간 현황","월별 매출과 비용으로 병·의원의 손익을 확인하세요.",'<button class="primary" data-tab="entry">월별 입력</button>')+
     metrics(total)+chart(rows)+`<section class="panel"><div class="panelhead"><div><h2>월별 손익 내역</h2><p class="hint">입력 금액과 해당 월의 정기결제·직원 인건비를 합산합니다.</p></div><button class="soft" data-tab="tax">소득세 예측</button></div>
     <div class="scroll"><table><thead><tr><th scope="col">월</th><th scope="col">매출</th><th scope="col">비용</th><th scope="col">소득</th><th scope="col">소득률</th><th scope="col">비용 내역</th></tr></thead><tbody>${rows.map((row,i)=>`<tr><td><button class="linkbtn" data-month="${i+1}">${i+1}월</button></td>${summaryCells(row)}<td><button class="soft" data-cost-detail="${i+1}" aria-label="${i+1}월 비용 상세보기">상세보기</button></td></tr>`).join("")}</tbody><tfoot><tr><td>연간 합계</td>${summaryCells(total)}<td></td></tr></tfoot></table></div></section><dialog id="costDetails" class="cost-details" aria-labelledby="costDetailsTitle"></dialog>`;
 }
@@ -400,7 +400,7 @@ function taxPage(){
     <label>실적 기준월<select data-tax="cutoff" ${s.mode==="entered"?"disabled":""}><option value="">최근 입력월 (자동)</option>${[0,...months].map(m=>`<option value="${m}" ${s.cutoff===String(m)?"selected":""}>${m?m+"월까지":"실적 없음"}</option>`).join("")}</select></label>
     <p class="hint">기준월 이후 금액을 입력한 달에는 입력값을 적용합니다. 비어 있는 달에는 입력한 실적 월의 평균 매출·변동비와 해당 월 정기결제를 적용합니다.</p>
     ${input("other","합산할 다른 종합소득금액")}<fieldset class="taxitems"><legend>노란우산공제</legend>
-    ${year>=2017?input("umbrella","연간 부금 납입액")+'<p class="hint">장부의 예상 한의원 사업소득으로 한도를 정합니다. 다른 사업소득 합산, 부동산임대업 또는 종전 가입 규정이 적용되면 직접 산정한 공제액을 아래 항목으로 입력하세요.</p>':'<p class="hint">2016년 귀속분은 적용 공제액을 아래 항목에 직접 입력하세요.</p>'}</fieldset>
+    ${year>=2017?input("umbrella","연간 부금 납입액")+'<p class="hint">장부의 예상 병·의원 사업소득으로 한도를 정합니다. 다른 사업소득 합산, 부동산임대업 또는 종전 가입 규정이 적용되면 직접 산정한 공제액을 아래 항목으로 입력하세요.</p>':'<p class="hint">2016년 귀속분은 적용 공제액을 아래 항목에 직접 입력하세요.</p>'}</fieldset>
     <p class="hint">직접 추가하는 항목에는 공제 요건과 한도를 적용한 금액을 입력하세요. 자동 반영된 원장 국민연금은 중복 입력하지 마세요.</p>
     ${extraFields(s,"deduction","추가 소득공제")}${extraFields(s,"credit","국세 세액공제·감면")}${input("paid","기납부세액 합계 (국세·지방세)")}
     </div></section><section class="panel"><h2>연말 예상 세액</h2><div id="taxResult" aria-live="polite">${taxOutput()}</div>
@@ -563,7 +563,7 @@ document.querySelector("#exportData").addEventListener("click",()=>{
   const file = new Blob([JSON.stringify({app:"clinic-business-ledger",version:1,savedAt:new Date().toISOString(),...data},null,2)],{type:"application/json"});
   const link = document.createElement("a");
   link.href = URL.createObjectURL(file);
-  link.download = "사업자가계부-백업-" + today + ".json";
+  link.download = "택스차트-백업-" + today + ".json";
   document.body.append(link);
   link.click();
   link.remove();

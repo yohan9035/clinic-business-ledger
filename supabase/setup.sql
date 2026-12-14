@@ -1,4 +1,4 @@
--- 사업자가계부: 회원별 가계부 저장 테이블
+-- 택스차트: 회원별 가계부 저장 테이블
 -- Supabase 대시보드 → SQL Editor 에 통째로 붙여넣고 Run 을 누르세요. (한 번만)
 
 create table if not exists public.ledgers (
