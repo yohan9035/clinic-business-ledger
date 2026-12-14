@@ -8,11 +8,28 @@ const storageKey = "clinic-business-ledger-v1";
 const blank = {name:"",amount:""};
 const view = document.querySelector("#view");
 const yearSelect = document.querySelector("#year");
-let data = {entries:{},rules:[],tax:{}};
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+// Fill in missing parts so older or damaged saved data cannot break the page.
+function normalize(raw){
+  const source = isObject(raw) ? raw : {};
+  return {
+    entries: isObject(source.entries) ? source.entries : {},
+    rules: Array.isArray(source.rules) ? source.rules.filter(isObject) : [],
+    tax: isObject(source.tax) ? source.tax : {}
+  };
+}
+let data = normalize(null);
 let storageOK = true;
 try {
   const saved = localStorage.getItem(storageKey);
-  if (saved) data = JSON.parse(saved);
+  if (saved) {
+    try { data = normalize(JSON.parse(saved)); }
+    catch {
+      // Keep the unreadable copy instead of overwriting it on the next save.
+      localStorage.setItem(storageKey + "-unreadable-" + Date.now(), saved);
+      storageOK = false;
+    }
+  }
 } catch { storageOK = false; }
 let year = currentYear;
 let month = currentMonth;
@@ -509,5 +526,39 @@ view.addEventListener("change",event=>{
   cutoff.disabled=settings.mode==="entered";
   save();
   document.querySelector("#taxResult").innerHTML=taxOutput();
+});
+// Backup: save everything to a file, or replace the current data with a saved file.
+function setStatus(message){
+  document.querySelector("#storage").textContent = message;
+}
+document.querySelector("#exportData").addEventListener("click",()=>{
+  const today = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul"}).format(new Date());
+  const file = new Blob([JSON.stringify({app:"clinic-business-ledger",version:1,savedAt:new Date().toISOString(),...data},null,2)],{type:"application/json"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = "사업자가계부-백업-" + today + ".json";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  setStatus("백업 파일을 저장했습니다");
+});
+const importFile = document.querySelector("#importFile");
+document.querySelector("#importData").addEventListener("click",()=>importFile.click());
+importFile.addEventListener("change",async()=>{
+  const file = importFile.files[0];
+  importFile.value = "";
+  if(!file) return;
+  let parsed;
+  try { parsed = JSON.parse(await file.text()); } catch { parsed = null; }
+  if(!isObject(parsed) || !isObject(parsed.entries) || !Array.isArray(parsed.rules) || !isObject(parsed.tax)){
+    setStatus("백업 파일 형식이 올바르지 않습니다");
+    return;
+  }
+  if(!confirm("지금 이 브라우저에 있는 내용을 백업 파일 내용으로 바꿉니다. 계속할까요?")) return;
+  data = normalize(parsed);
+  save();
+  render();
+  if(storageOK) setStatus("백업을 불러왔습니다");
 });
 render();
