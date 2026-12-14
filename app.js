@@ -1,0 +1,513 @@
+"use strict";
+const date = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Seoul",year:"numeric",month:"numeric"}).formatToParts();
+const currentYear = +date.find(part => part.type === "year").value;
+const currentMonth = +date.find(part => part.type === "month").value;
+const months = Array.from({length:12},(_,i)=>i+1);
+const types = {sales:{title:"매출",label:"매출 항목",count:5},card:{title:"카드 비용",label:"카드명",count:10},transfer:{title:"계좌이체 비용",label:"비용 항목",count:20}};
+const storageKey = "clinic-business-ledger-v1";
+const blank = {name:"",amount:""};
+const view = document.querySelector("#view");
+const yearSelect = document.querySelector("#year");
+let data = {entries:{},rules:[],tax:{}};
+let storageOK = true;
+try {
+  const saved = localStorage.getItem(storageKey);
+  if (saved) data = JSON.parse(saved);
+} catch { storageOK = false; }
+let year = currentYear;
+let month = currentMonth;
+let tab = "entry";
+const money = number => number.toLocaleString("ko-KR") + "원";
+const numeric = value => Number(value) || 0;
+const fmt = value => value === "" ? "" : numeric(value).toLocaleString("ko-KR");
+const rate = (sales,income) => sales > 0 ? (100*income/sales).toFixed(1)+"%" : "—";
+const safe = value => String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const digits = value => value.replace(/\D/g,"").slice(0,13);
+const stamp = (y,m) => y*12+m-1;
+const key = (y,m) => y+"-"+m;
+function save(){
+  try { localStorage.setItem(storageKey,JSON.stringify(data)); storageOK = true; }
+  catch { storageOK = false; }
+  document.querySelector("#storage").textContent = storageOK ? "이 브라우저에 자동 저장" : "저장 실패 · 브라우저 저장 공간 확인";
+}
+if (!storageOK) document.querySelector("#storage").textContent = "기존 데이터를 불러오지 못했습니다";
+function recurring(y,m,i){
+  const time = stamp(y,m);
+  return data.rules.find(rule => rule.slot===i && rule.start<=time && (rule.end===null || time<=rule.end));
+}
+function entryCount(y,m,type){
+  const monthEntries=data.entries[key(y,m)];
+  let count=Math.max(types[type].count,monthEntries?.counts?.[type] ?? 0);
+  for(const slot of Object.keys(monthEntries?.[type] ?? {})){
+    count=Math.max(count,Number(slot)+1);
+  }
+  if(type==="transfer"){
+    const time=stamp(y,m);
+    for(const rule of data.rules){
+      if(rule.start<=time && (rule.end===null || time<=rule.end)) count=Math.max(count,rule.slot+1);
+    }
+  }
+  return count;
+}
+function field(y,m,type,i){
+  const rule = type==="transfer" ? recurring(y,m,i) : undefined;
+  const manual = data.entries[key(y,m)]?.[type]?.[i];
+  return {name:manual?.name ?? rule?.name ?? "", amount:manual?.amount ?? rule?.amount ?? ""};
+}
+function payrollFor(y,m){
+  return data.entries[key(y,m)]?.payroll ?? {};
+}
+// 2026 reference rates. Staff estimates apply a single base to the payroll total.
+const insuranceRates = {pension:0.095,health:0.0719,care:0.009448,employment:0.0115,accident:0.0066};
+function employerInsurance(gross){
+  return {
+    pension:Math.floor(gross*insuranceRates.pension/2),
+    health:Math.floor(gross*insuranceRates.health/2),
+    care:Math.floor(gross*insuranceRates.care/2),
+    employment:Math.floor(gross*insuranceRates.employment),
+    accident:Math.floor(gross*insuranceRates.accident)
+  };
+}
+function insuranceTotal(parts){
+  return Object.values(parts).reduce((sum,amount)=>sum+amount,0);
+}
+function payrollAmounts(payroll){
+  const gross=numeric(payroll.gross);
+  const net=numeric(payroll.net);
+  const estimate=insuranceTotal(employerInsurance(gross));
+  return {estimate,cost:net+estimate};
+}
+function payrollBreakdown(payroll){
+  const result=payrollAmounts(payroll);
+  return `<dl class="payroll-breakdown">
+    <div><dt>직원분 사업주 부담 보험료 추정액</dt><dd>${money(result.estimate)}</dd></div>
+    <div><dt>월 비용 반영액 (차인지급액 + 보험료 추정액)</dt><dd>${money(result.cost)}</dd></div>
+  </dl>`;
+}
+function ownerInsurance(annualIncome,displayMonth){
+  const base=Math.max(0,annualIncome/12);
+  const pensionMin=displayMonth<7?400000:410000;
+  const pensionMax=displayMonth<7?6370000:6590000;
+  const pensionBase=Math.min(pensionMax,Math.max(pensionMin,Math.floor(base/1000)*1000));
+  return {
+    pension:Math.floor(pensionBase*insuranceRates.pension),
+    health:Math.floor(base*insuranceRates.health),
+    care:Math.floor(base*insuranceRates.care)
+  };
+}
+function yearLedger(y){
+  const settings=data.tax[y] ?? {};
+  const recorded=months.map(m=>baseSummary(y,m));
+  const projection=forecast(recorded,settings,y);
+  // Use income before the estimated owner premium so the premium does not affect its own calculation.
+  const annualIncome=projection.income;
+  const owner=months.map(m=>annualIncome>0?ownerInsurance(annualIncome,m):{pension:0,health:0,care:0});
+  const ownerCosts=owner.reduce((sum,part)=>sum+part.health+part.care,0);
+  const ownerPension=owner.reduce((sum,part)=>sum+part.pension,0);
+  const rows=recorded.map((row,i)=>{
+    const ownerItems=[
+      {type:"원장 보험료",name:"건강보험 추정액",amount:owner[i].health},
+      {type:"원장 보험료",name:"장기요양보험 추정액",amount:owner[i].care}
+    ].filter(item=>item.amount);
+    const cost=row.cost+ownerItems.reduce((sum,item)=>sum+item.amount,0);
+    return {...row,cost,income:row.sales-cost,costItems:[...row.costItems,...ownerItems]};
+  });
+  return {annualIncome,owner,ownerCosts,ownerPension,rows,
+    projection:{...projection,cost:projection.cost+ownerCosts,income:projection.income-ownerCosts}};
+}
+function ownerBreakdown(ledger){
+  const estimate=ledger.owner[month-1];
+  const monthlyTotal=insuranceTotal(estimate);
+  return `<dl class="payroll-breakdown">
+    <div><dt>계산에 사용한 연간 사업소득</dt><dd>${money(ledger.annualIncome)}</dd></div>
+    <div><dt>${month}월 국민연금 추정액</dt><dd>${money(estimate.pension)}</dd></div>
+    <div><dt>${month}월 건강보험·장기요양</dt><dd>${money(estimate.health+estimate.care)}</dd></div>
+    <div><dt>${month}월 본인분 합계</dt><dd>${money(monthlyTotal)}</dd></div>
+  </dl><p class="hint">연간 추정 합계 ${money(ledger.ownerCosts+ledger.ownerPension)} · 원장 본인분 보험료 차감 전 예상 사업소득 기준</p>`;
+}
+function payrollPanel(ledger){
+  const payroll=payrollFor(year,month);
+  const input=(id,label)=>`<label>${label}<input data-payroll="${id}" inputmode="numeric" placeholder="0원" value="${fmt(payroll[id]??"")}"></label>`;
+  return `<section class="panel wide payroll"><div class="panelhead"><div><h3>인건비와 사대보험</h3>
+    <p class="hint">급여대장에 있는 전체 직원의 급여총합계와 차인지급액을 입력하세요. 급여총합계로 사업주 부담 보험료를 추정하고, 차인지급액과 합산해 선택한 달의 비용에 반영합니다.</p></div></div>
+    <div class="payroll-fields taxfields">
+      ${input("gross","급여총합계 (세전)")}${input("net","차인지급액 (직원 실수령 합계)")}
+    </div>
+    <div id="payrollResult" aria-live="polite">${payrollBreakdown(payroll)}</div>
+    <p class="hint">직원 부담 보험료와 급여 원천세는 차인지급액 기준 월 비용에 포함되지 않습니다. 2026년 상시근로자 150인 미만 보건업 기준을 급여총합계에 일괄 적용했습니다. 직원별 가입 여부, 비과세 보수, 상·하한과 지원금에 따라 실제 고지액은 달라집니다.</p>
+    <div class="owner-insurance"><h4>원장 본인분 보험료 추정</h4>
+      <div id="ownerResult" aria-live="polite">${ownerBreakdown(ledger)}</div>
+      <p class="hint">연간 사업소득을 12개월로 나눠 2026년 기준 국민연금, 건강보험과 장기요양을 추정합니다. 건강보험 실제 고지액은 신고소득 적용 시점과 최저 보수 기준 등에 따라 달라집니다. 건강보험·장기요양은 해당 월 비용에, 국민연금은 연간 소득공제에 반영됩니다. 기존에 직접 입력한 같은 보험료가 있다면 중복 반영 여부를 확인하세요.</p>
+    </div>
+  </section>`;
+}
+function baseSummary(y,m){
+  const sums = {sales:0,card:0,transfer:0};
+  const costItems=[];
+  const addCost=(type,name,amount)=>{
+    if(amount) costItems.push({type,name,amount});
+  };
+  const payroll=payrollFor(y,m);
+  const rent=data.entries[key(y,m)]?.rent ?? "";
+  addCost("직원 인건비","차인지급액",numeric(payroll.net));
+  addCost("직원 인건비","사업주 부담 보험료 추정액",payrollAmounts(payroll).estimate);
+  addCost("임대료","월 임대료",numeric(rent));
+  let recurringTotal = 0;
+  let hasManual = false;
+  for (const [type,{title,label}] of Object.entries(types)){
+    const count=entryCount(y,m,type);
+    for(let i=0;i<count;i++){
+      const row=field(y,m,type,i);
+      const amount=numeric(row.amount);
+      sums[type] += amount;
+      const scheduled=type==="transfer" && recurring(y,m,i);
+      if(scheduled) recurringTotal += amount;
+      if(type!=="sales") addCost(scheduled?"정기결제":title,row.name.trim()||`${label} ${i+1}`,amount);
+      if(data.entries[key(y,m)]?.[type]?.[i]?.amount) hasManual = true;
+    }
+  }
+  const cost=costItems.reduce((sum,item)=>sum+item.amount,0);
+  hasManual ||= Boolean(payroll.gross || payroll.net || rent);
+  return {...sums,cost,income:sums.sales-cost,recurringTotal,hasManual,costItems};
+}
+function annual(rows){
+  const sales=rows.reduce((sum,item)=>sum+item.sales,0);
+  const cost=rows.reduce((sum,item)=>sum+item.cost,0);
+  return {sales,cost,income:sales-cost};
+}
+function taxAmount(base){
+  const bands=[[14000000,6],[50000000,15],[88000000,24],[150000000,35],[300000000,38],[500000000,40],[1000000000,42],[Infinity,45]];
+  let tax=0, floor=0;
+  for(const [cap,percent] of bands){
+    tax += Math.max(0,Math.min(base,cap)-floor)*percent;
+    floor=cap;
+  }
+  return Math.floor(tax/100);
+}
+const labels={overview:"연간 현황",entry:"월별 입력",tax:"소득세 예측"};
+for(let y=currentYear+5;y>=currentYear-10;y--){
+  yearSelect.add(new Option(y+"년",y,y===year,y===year));
+}
+yearSelect.onchange=()=>{year=+yearSelect.value;render();};
+const heading=(title,description,action="")=>`<div class="heading"><div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
+function metrics(s){
+  return `<div class="metrics"><div class="metric"><span>매출</span><strong>${money(s.sales)}</strong></div><div class="metric"><span>비용</span><strong>${money(s.cost)}</strong></div><div class="metric feature"><span>소득</span><strong>${money(s.income)}</strong></div><div class="metric"><span>소득률</span><strong>${rate(s.sales,s.income)}</strong></div></div>`;
+}
+function chart(rows){
+  const high=Math.max(0,...rows.flatMap(r=>[r.sales,r.cost,r.income]));
+  const low=Math.min(0,...rows.map(r=>r.income));
+  const range=high-low||1;
+  const columns=rows.map(row=>`<div class="group">${[row.sales,row.cost,row.income].map(value=>`<b style="height:${100*Math.abs(value)/range}%;bottom:${100*(Math.min(value,0)-low)/range}%"></b>`).join("")}</div>`).join("");
+  return `<section class="panel"><div class="panelhead"><h2>월별 손익 추이</h2><div class="legend"><span><i></i>매출</span><span><i></i>비용</span><span><i></i>소득</span></div></div><div class="plot" aria-hidden="true">${columns}${high||low?"":'<div class="chartempty">월별 입력을 시작하면 손익 추이가 표시됩니다.</div>'}</div><div class="plotlabels" aria-hidden="true">${months.map(m=>`<span>${m}월</span>`).join("")}</div></section>`;
+}
+function summaryCells(s){
+  return `<td>${money(s.sales)}</td><td>${money(s.cost)}</td><td class="${s.income<0?"negative":""}">${money(s.income)}</td><td>${rate(s.sales,s.income)}</td>`;
+}
+function overview(){
+  const {rows}=yearLedger(year);
+  const total=annual(rows);
+  return heading(year+"년 연간 현황","월별 매출과 비용으로 한의원의 손익을 확인하세요.",'<button class="primary" data-tab="entry">월별 입력</button>')+
+    metrics(total)+chart(rows)+`<section class="panel"><div class="panelhead"><div><h2>월별 손익 내역</h2><p class="hint">입력 금액과 해당 월의 정기결제·직원 인건비를 합산합니다.</p></div><button class="soft" data-tab="tax">소득세 예측</button></div>
+    <div class="scroll"><table><thead><tr><th scope="col">월</th><th scope="col">매출</th><th scope="col">비용</th><th scope="col">소득</th><th scope="col">소득률</th><th scope="col">비용 내역</th></tr></thead><tbody>${rows.map((row,i)=>`<tr><td><button class="linkbtn" data-month="${i+1}">${i+1}월</button></td>${summaryCells(row)}<td><button class="soft" data-cost-detail="${i+1}" aria-label="${i+1}월 비용 상세보기">상세보기</button></td></tr>`).join("")}</tbody><tfoot><tr><td>연간 합계</td>${summaryCells(total)}<td></td></tr></tfoot></table></div></section><dialog id="costDetails" class="cost-details" aria-labelledby="costDetailsTitle"></dialog>`;
+}
+function costDetailContent(y,m,row){
+  const body=row.costItems.length
+    ? `<div class="scroll"><table><thead><tr><th scope="col">구분</th><th scope="col">항목</th><th scope="col">금액</th></tr></thead>
+    <tbody>${row.costItems.map(item=>`<tr><td>${item.type}</td><td>${safe(item.name)}</td><td>${money(item.amount)}</td></tr>`).join("")}</tbody>
+    <tfoot><tr><th scope="row" colspan="2">반영 비용 합계</th><td>${money(row.cost)}</td></tr></tfoot></table></div>`
+    : '<p class="hint">이 달에 반영된 비용이 없습니다.</p>';
+  return `<div class="panelhead"><h2 id="costDetailsTitle">${y}년 ${m}월 비용 상세</h2><form method="dialog"><button class="soft" autofocus>닫기</button></form></div>${body}`;
+}
+function showCostDetails(m){
+  const dialog=view.querySelector("#costDetails");
+  dialog.innerHTML=costDetailContent(year,m,yearLedger(year).rows[m-1]);
+  dialog.showModal();
+}
+function entryPanel(type){
+  const schema=types[type];
+  const count=entryCount(year,month,type);
+  const notice={card:"사대보험료 카드결제 되었다면 총결제금액을 빼주세요.",transfer:"사대보험료는 입력하지 마세요."}[type];
+  return `<section class="panel ${type==="transfer"?"wide":""}">
+    <div class="panelhead"><div><div class="entry-panel-title"><h3>${schema.title}</h3>${notice?`<span class="entry-notice">${notice}</span>`:""}</div>
+    ${type==="transfer"?'<p class="hint">정기결제는 입력한 항목과 금액을 이후 달과 다음 해에 이어서 반영합니다. 해지한 달까지 반영됩니다. 삭제는 선택한 달의 행만 비웁니다.</p><p class="hint">노란우산공제 납입액은 계좌이체 비용에 입력하지 마세요. 소득세 예측 → 노란우산공제 → 연간 부금 납입액에 해당 연도 총 납입액을 입력하세요.</p>':""}</div>
+    <button class="soft add-entry" data-add-entry="${type}" aria-label="${schema.title} 칸 추가">+</button></div>
+    ${Array.from({length:count},(_,i)=>{
+    const row=field(year,month,type,i);
+    const rule=type==="transfer" && recurring(year,month,i);
+    const ending=rule && rule.end===stamp(year,month);
+    return `<div class="entryrow ${type}" data-type="${type}" data-slot="${i}">
+    <input aria-label="${schema.label} ${i+1}" placeholder="${schema.label} ${i+1}" value="${safe(row.name)}" maxlength="80" data-field="name">
+    <input aria-label="${schema.label} ${i+1} 금액" inputmode="numeric" placeholder="0원" value="${fmt(row.amount)}" data-field="amount">
+    ${type==="transfer"?`<div class="rec">${rule?`<small>${ending?"이달 종료":"정기결제"}</small>`:""}<button class="soft" data-rec="${i}" ${ending?"disabled":""} aria-label="${i+1}번 정기결제 ${rule?"해지":"시작"}">${rule?"해지":"정기결제 시작"}</button><button class="soft delete-row" data-delete-transfer="${i}" aria-label="${i+1}번 계좌이체 행 삭제" ${!row.name&&!row.amount?"disabled":""}>삭제</button></div>`:""}</div>`;
+  }).join("")}</section>`;
+}
+function rentPanel(){
+  const rent=data.entries[key(year,month)]?.rent ?? "";
+  return `<section class="panel">
+    <div class="panelhead"><div><h3>임대료</h3><p class="hint">이번 달 임대료를 입력하세요. 이미 계좌이체 비용에 입력한 임대료는 한 곳에만 기록하세요.</p></div></div>
+    <div class="taxfields rent-field"><label>월 임대료<input data-rent inputmode="numeric" placeholder="0원" value="${fmt(rent)}"></label></div>
+  </section>`;
+}
+function entry(){
+  const ledger=yearLedger(year);
+  return heading(year+"년 "+month+"월 입력","항목명과 금액을 원 단위로 입력하세요.")+
+    `<div class="monthlist" aria-label="입력할 월">${months.map(m=>`<button data-month="${m}" aria-pressed="${m===month}">${m}월</button>`).join("")}</div><div id="monthMetrics">${metrics(ledger.rows[month-1])}</div>
+    <section class="entry-section" aria-labelledby="salesHeading">
+      <h2 id="salesHeading">매출 영역</h2>
+      ${entryPanel("sales")}
+    </section>
+    <section class="entry-section cost-section" aria-labelledby="costHeading">
+      <h2 id="costHeading">비용 영역</h2>
+      ${payrollPanel(ledger)}
+      ${rentPanel()}
+      ${entryPanel("card")}
+      ${entryPanel("transfer")}
+    </section>`;
+}
+function taxSettings(){
+  return data.tax[year] || {};
+}
+function forecast(rows,settings,taxYear){
+  const latest=Math.min(12,taxYear===currentYear?currentMonth:taxYear<currentYear?12:0);
+  const auto=rows.reduce((cut,row,i)=>row.hasManual && i<latest ? i+1 : cut,0);
+  const cutoff=settings.cutoff==null?auto:+settings.cutoff;
+  const actual=rows.slice(0,cutoff);
+  const baseline=actual.filter(row=>row.hasManual);
+  const optionalAverage=key=>baseline.length?baseline.reduce((sum,row)=>sum+key(row),0)/baseline.length:0;
+  const estimate=rows.map((row,i)=>{
+    if(i<cutoff || row.hasManual || settings.mode==="entered") return row;
+    return {sales:Math.round(optionalAverage(r=>r.sales)),cost:Math.round(optionalAverage(r=>r.cost-r.recurringTotal))+row.recurringTotal};
+  });
+  return {cutoff,baseline:baseline.length,...annual(estimate)};
+}
+function extraItems(settings, type){
+  if(settings[type+"Items"]) return settings[type+"Items"];
+  return settings[type] ? [{name:type==="deduction"?"기존 추가 소득공제":"기존 국세 세액공제·감면",amount:settings[type]}] : [];
+}
+function itemTotal(settings,type){
+  return extraItems(settings,type).reduce((total,item)=>total+numeric(item.amount),0);
+}
+function umbrellaDeduction(businessIncome,contribution,taxYear){
+  if(taxYear<2017) return {limit:0,applied:0};
+  let limit=2000000;
+  if(businessIncome<=40000000) limit=taxYear>=2025?6000000:5000000;
+  else if(taxYear>=2025 && businessIncome<=60000000) limit=5000000;
+  else if(businessIncome<=100000000) limit=taxYear>=2025?4000000:3000000;
+  return {limit,applied:Math.floor(Math.max(0,Math.min(businessIncome,contribution,limit)))};
+}
+function extraFields(settings,type,title){
+  const items=extraItems(settings,type);
+  return `<fieldset class="taxitems"><legend>${title}</legend><div class="taxitemlist">
+    ${items.map((item,index)=>`<div class="taxitem" data-item-type="${type}" data-item-index="${index}">
+      <input aria-label="${title} ${index+1} 항목명" placeholder="항목명" maxlength="80" value="${safe(item.name)}" data-item-field="name">
+      <input aria-label="${title} ${index+1} 적용액" placeholder="적용액 (원)" inputmode="numeric" value="${fmt(item.amount)}" data-item-field="amount">
+      <button class="soft" data-remove-item="${type}" data-index="${index}" aria-label="${title} ${index+1} 삭제">삭제</button>
+    </div>`).join("")}</div>
+    <button class="soft" data-add-item="${type}" aria-label="${title} 항목 추가">+ 항목 추가</button>
+    </fieldset>`;
+}
+function taxOutput(){
+  const settings=taxSettings();
+  const {projection:result,ownerPension}=yearLedger(year);
+  const businessIncome=result.income;
+  const adjusted=businessIncome+numeric(settings.other);
+  const umbrella=umbrellaDeduction(businessIncome,numeric(settings.umbrella),year);
+  const extraDeduction=itemTotal(settings,"deduction");
+  const credit=itemTotal(settings,"credit");
+  const otherDeductions=1500000+extraDeduction+umbrella.applied;
+  const pensionDeduction=Math.min(ownerPension,Math.max(0,adjusted-otherDeductions));
+  const deductions=otherDeductions+pensionDeduction;
+  const base=Math.max(0,adjusted-deductions);
+  const gross=taxAmount(base);
+  const national=Math.max(0,gross-credit);
+  const local=Math.floor(gross/10);
+  const additional=national+local-numeric(settings.paid);
+  const line=(label,value,cls="")=>`<div class="${cls}"><span>${label}</span><strong>${value}</strong></div>`;
+  return `<div class="forecast">예상 종합소득세와 지방소득세 합계<strong>${money(national+local)}</strong></div>
+    <section class="tax-result-group"><h3>예상 소득</h3><div class="result">
+      ${line("연간 매출",money(result.sales))}
+      ${line("연간 비용",money(result.cost))}
+      ${line("사업소득",money(businessIncome))}
+      ${line("사업 소득률",rate(result.sales,businessIncome))}
+      ${numeric(settings.other)?line("다른 종합소득금액",money(numeric(settings.other))):""}
+    </div></section>
+    <section class="tax-result-group"><h3>소득공제</h3><div class="result">
+      ${year>=2017?line("노란우산 적용 소득공제",money(umbrella.applied)):""}
+      ${line("원장 국민연금 소득공제 (추정)",money(pensionDeduction))}
+      ${extraItems(settings,"deduction").filter(item=>numeric(item.amount)).map(item=>line(safe(item.name.trim()||"추가 소득공제"),money(numeric(item.amount)))).join("")}
+      ${line("소득공제 합계",money(deductions),"total")}
+    </div></section>
+    <section class="tax-result-group"><h3>세액 계산</h3><div class="result">
+      ${line("예상 과세표준",money(base))}
+      ${line("국세 세액공제·감면 반영액",money(Math.min(gross,credit)))}
+      ${line("예상 종합소득세",money(national))}
+      ${line("예상 지방소득세",money(local))}
+      ${numeric(settings.paid)?line("기납부세액",money(numeric(settings.paid))):""}
+      ${line(additional<0?"예상 초과 납부액":"예상 납부액 (기납부세액 차감 후)",money(Math.abs(additional)),"total")}
+    </div></section>
+    <p class="hint">${settings.mode==="entered"?"입력된 월별 금액, 정기결제 및 원장 보험료 추정액을 반영했습니다.":`실적 기준 ${result.cutoff?result.cutoff+"월":"미설정"} · 평균 산정에 사용한 입력 월 ${result.baseline}개`}</p>`;
+}
+function taxPage(){
+  const s=taxSettings();
+  const input=(id,label)=>`<label>${label}<input inputmode="numeric" data-tax="${id}" placeholder="0원" value="${fmt(s[id]??"")}"></label>`;
+  return heading(year+"년 소득세 예측","예상 연간 손익과 공제액으로 개인사업자 세액을 추정합니다.")+
+    `<div class="taxgrid"><section class="panel"><div class="panelhead"><h2>예측 조건</h2></div><div class="taxfields">
+    <label>예측 방식<select data-tax="mode"><option value="average">미입력 월에 평균 적용</option><option value="entered" ${s.mode==="entered"?"selected":""}>입력한 금액으로 계산</option></select></label>
+    <label>실적 기준월<select data-tax="cutoff" ${s.mode==="entered"?"disabled":""}><option value="">최근 입력월 (자동)</option>${[0,...months].map(m=>`<option value="${m}" ${s.cutoff===String(m)?"selected":""}>${m?m+"월까지":"실적 없음"}</option>`).join("")}</select></label>
+    <p class="hint">기준월 이후 금액을 입력한 달에는 입력값을 적용합니다. 비어 있는 달에는 입력한 실적 월의 평균 매출·변동비와 해당 월 정기결제를 적용합니다.</p>
+    ${input("other","합산할 다른 종합소득금액")}<fieldset class="taxitems"><legend>노란우산공제</legend>
+    ${year>=2017?input("umbrella","연간 부금 납입액")+'<p class="hint">장부의 예상 한의원 사업소득으로 한도를 정합니다. 다른 사업소득 합산, 부동산임대업 또는 종전 가입 규정이 적용되면 직접 산정한 공제액을 아래 항목으로 입력하세요.</p>':'<p class="hint">2016년 귀속분은 적용 공제액을 아래 항목에 직접 입력하세요.</p>'}</fieldset>
+    <p class="hint">직접 추가하는 항목에는 공제 요건과 한도를 적용한 금액을 입력하세요. 자동 반영된 원장 국민연금은 중복 입력하지 마세요.</p>
+    ${extraFields(s,"deduction","추가 소득공제")}${extraFields(s,"credit","국세 세액공제·감면")}${input("paid","기납부세액 합계 (국세·지방세)")}
+    </div></section><section class="panel"><h2>연말 예상 세액</h2><div id="taxResult" aria-live="polite">${taxOutput()}</div>
+    <p class="hint">본인 기본공제 150만 원을 기본 적용합니다. 2026년 일반 누진세율을 선택한 연도에 공통 적용합니다. 지방소득세는 표준세율로 추정하며 지방세 공제·감면은 계산에 포함되지 않습니다.</p>
+    <div class="sources"><a href="https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7873&mi=2227" target="_blank" rel="noopener">국세청 세율</a><a href="https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1021850161" target="_blank" rel="noopener">지방세법 제92조</a><a href="https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1022565429" target="_blank" rel="noopener">노란우산 공제한도</a></div></section></div>`;
+}
+function render(){
+  document.querySelector("#crumb").textContent=labels[tab];
+  document.querySelectorAll("#nav button").forEach(button=>{
+    if(button.dataset.tab===tab) button.setAttribute("aria-current","page");
+    else button.removeAttribute("aria-current");
+  });
+  view.innerHTML=({overview,entry,tax:taxPage})[tab]();
+}
+function toggleRecurring(i){
+  const time=stamp(year,month);
+  const active=recurring(year,month,i);
+  if(active){
+    active.end=time;
+  } else {
+    const row=field(year,month,"transfer",i);
+    if(!row.name.trim() || numeric(row.amount)<=0){
+      const input=view.querySelector(`[data-type="transfer"][data-slot="${i}"] input[data-field="${!row.name.trim()?"name":"amount"}"]`);
+      input.setCustomValidity("정기결제를 시작하려면 항목명과 0원보다 큰 금액을 입력하세요.");
+      input.reportValidity();
+      return;
+    }
+    const next=data.rules.filter(rule=>rule.slot===i && rule.start>time).sort((a,b)=>a.start-b.start)[0];
+    data.rules.push({slot:i,start:time,end:next?next.start-1:null,...row});
+  }
+  save();
+  render();
+  view.querySelector(`[data-rec="${i}"]`)?.focus({preventScroll:true});
+}
+function clearTransferRow(slot){
+  const entries=data.entries[key(year,month)] ??= {};
+  const transfers=entries.transfer ??= {};
+  if(recurring(year,month,slot)){
+    // A blank monthly override keeps the scheduled item from refilling this month.
+    transfers[slot]={...blank};
+  } else {
+    delete transfers[slot];
+  }
+  save();
+  render();
+  view.querySelector(`[data-type="transfer"][data-slot="${slot}"] [data-field="name"]`)?.focus({preventScroll:true});
+}
+function addEntrySlot(type){
+  const slot=entryCount(year,month,type);
+  const entries=data.entries[key(year,month)] ??= {};
+  const counts=entries.counts ??= {};
+  counts[type]=slot+1;
+  save();
+  render();
+  view.querySelector(`[data-type="${type}"][data-slot="${slot}"] [data-field="name"]`)?.focus();
+}
+document.addEventListener("click",event=>{
+  const button=event.target.closest("button");
+  if(!button) return;
+  if(button.dataset.tab){tab=button.dataset.tab;render();window.scrollTo(0,0);}
+  if(button.dataset.addEntry) addEntrySlot(button.dataset.addEntry);
+  if(button.dataset.costDetail) showCostDetails(+button.dataset.costDetail);
+  if(button.dataset.month){month=+button.dataset.month;tab="entry";render();window.scrollTo(0,0);}
+  if(button.dataset.rec!=null) toggleRecurring(+button.dataset.rec);
+  if(button.dataset.deleteTransfer!=null) clearTransferRow(+button.dataset.deleteTransfer);
+  const itemType=button.dataset.addItem || button.dataset.removeItem;
+  if(itemType){
+    const settings=data.tax[year] ??= {};
+    const items=settings[itemType+"Items"] ??= extraItems(settings,itemType);
+    const adding=Boolean(button.dataset.addItem);
+    const index=adding?items.length:+button.dataset.index;
+    if(adding) items.push({...blank});
+    else items.splice(index,1);
+    save();
+    render();
+    const focus=adding
+      ? view.querySelector(`[data-item-type="${itemType}"][data-item-index="${index}"] input`)
+      : view.querySelector(`[data-add-item="${itemType}"]`);
+    focus?.focus();
+  }
+});
+function refreshEntryTotals(){
+  const ledger=yearLedger(year);
+  document.querySelector("#monthMetrics").innerHTML=metrics(ledger.rows[month-1]);
+  document.querySelector("#ownerResult").innerHTML=ownerBreakdown(ledger);
+}
+view.addEventListener("input",event=>{
+  const input=event.target;
+  if(input.dataset.field){
+    const entryRow=input.closest(".entryrow");
+    const clearButton=entryRow.querySelector("[data-delete-transfer]");
+    input.setCustomValidity("");
+    const {type,slot}=entryRow.dataset;
+    const values=data.entries[key(year,month)] ??= {};
+    const slots=values[type] ??= {};
+    const row=slots[slot] ??= {};
+    const isMoney=input.dataset.field==="amount";
+    row[input.dataset.field]=isMoney?digits(input.value):input.value;
+    if(isMoney) input.value=fmt(row.amount);
+    if(clearButton){
+      const displayed=field(year,month,type,+slot);
+      clearButton.disabled=!displayed.name&&!displayed.amount;
+    }
+    save();
+    refreshEntryTotals();
+  }
+  if(input.hasAttribute("data-rent")){
+    const values=data.entries[key(year,month)] ??= {};
+    values.rent=digits(input.value);
+    input.value=fmt(values.rent);
+    save();
+    refreshEntryTotals();
+  }
+  if(input.dataset.payroll){
+    const values=data.entries[key(year,month)] ??= {};
+    const payroll=values.payroll ??= {};
+    const id=input.dataset.payroll;
+    payroll[id]=digits(input.value);
+    input.value=fmt(payroll[id]);
+    save();
+    refreshEntryTotals();
+    document.querySelector("#payrollResult").innerHTML=payrollBreakdown(payroll);
+  }
+  if(input.dataset.itemField){
+    const {itemType,itemIndex}=input.closest(".taxitem").dataset;
+    const settings=data.tax[year] ??= {};
+    const items=settings[itemType+"Items"] ??= extraItems(settings,itemType);
+    const isMoney=input.dataset.itemField==="amount";
+    items[itemIndex][input.dataset.itemField]=isMoney?digits(input.value):input.value;
+    if(isMoney) input.value=fmt(items[itemIndex].amount);
+    save();
+    document.querySelector("#taxResult").innerHTML=taxOutput();
+  }
+  if(input.dataset.tax && input.tagName==="INPUT"){
+    const settings=data.tax[year] ??= {};
+    const amount=digits(input.value);
+    settings[input.dataset.tax]=amount;
+    input.value=fmt(amount);
+    save();
+    document.querySelector("#taxResult").innerHTML=taxOutput();
+  }
+});
+view.addEventListener("change",event=>{
+  const input=event.target;
+  if(input.tagName!=="SELECT" || !input.dataset.tax) return;
+  const settings=data.tax[year] ??= {};
+  if(input.dataset.tax==="cutoff" && input.value==="") delete settings.cutoff;
+  else settings[input.dataset.tax]=input.value;
+  const cutoff=view.querySelector('[data-tax="cutoff"]');
+  cutoff.disabled=settings.mode==="entered";
+  save();
+  document.querySelector("#taxResult").innerHTML=taxOutput();
+});
+render();
