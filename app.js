@@ -1023,6 +1023,8 @@ async function enterAdmin(account){
   document.querySelector("#accountRole").textContent = roleName[role];
   document.body.classList.remove("signed-out");
   document.body.classList.add("admin-mode");
+  document.querySelector("#adminNav").hidden = false;
+  document.querySelectorAll("#adminNav .master-only").forEach(b=>{ b.hidden = role !== "master"; });
   document.body.classList.toggle("role-master", role === "master");
   tab = "members";
   setStatus("관리자 모드");
@@ -1200,6 +1202,7 @@ function leaveApp(){
   memberStatusFilter = "all";
   try { sessionStorage.removeItem(adminFlag); } catch {}
   document.body.classList.remove("admin-mode","role-master","viewing-member","gated");
+  document.querySelector("#adminNav").hidden = true;
   document.querySelector("#accountRole").textContent = "";
   dirty = false;
   clearTimeout(saveTimer);
