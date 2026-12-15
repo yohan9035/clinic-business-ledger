@@ -572,9 +572,9 @@ const forgot = document.querySelector("#forgot");
 const pageAddress = location.origin + location.pathname;
 const authModes = {
   login:{title:"로그인",hint:"가계부를 보려면 로그인하세요.",button:"로그인",email:true,password:true,toggle:"처음이신가요? 회원가입",next:"signup",forgot:true},
-  signup:{title:"회원가입",hint:"이메일과 8자 이상 비밀번호로 가입하세요.",button:"가입하기",email:true,password:true,toggle:"이미 계정이 있나요? 로그인",next:"login",forgot:false},
+  signup:{title:"회원가입",hint:"이메일과 비밀번호(영문과 숫자를 섞어 8자 이상)로 가입하세요.",button:"가입하기",email:true,password:true,toggle:"이미 계정이 있나요? 로그인",next:"login",forgot:false},
   reset:{title:"비밀번호 재설정",hint:"가입한 이메일로 재설정 링크를 보내 드립니다.",button:"재설정 메일 보내기",email:true,password:false,toggle:"로그인으로 돌아가기",next:"login",forgot:false},
-  newpass:{title:"새 비밀번호 설정",hint:"앞으로 사용할 새 비밀번호를 입력하세요.",button:"비밀번호 변경",email:false,password:true,toggle:"",next:"login",forgot:false}
+  newpass:{title:"새 비밀번호 설정",hint:"새 비밀번호를 입력하세요. (영문과 숫자를 섞어 8자 이상)",button:"비밀번호 변경",email:false,password:true,toggle:"",next:"login",forgot:false}
 };
 let authMode = "login";
 let recovering = /type=recovery/.test(location.hash + location.search);
@@ -603,7 +603,7 @@ function koreanError(error){
   if(/email not confirmed/i.test(text)) return "가입 확인 메일의 링크를 먼저 눌러 주세요.";
   if(/already registered|already been registered|already exists/i.test(text)) return "이미 가입된 이메일입니다. 로그인해 주세요.";
   if(/rate limit|too many|security purposes/i.test(text)) return "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.";
-  if(/password/i.test(text) && /(short|least|weak)/i.test(text)) return "비밀번호를 8자 이상, 더 복잡하게 정해 주세요.";
+  if(/password/i.test(text) && /(short|least|weak)/i.test(text)) return "비밀번호를 영문과 숫자를 섞어 8자 이상으로 정해 주세요.";
   if(/fetch|network|failed to/i.test(text)) return "서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.";
   return "문제가 생겼습니다. (" + text + ")";
 }
@@ -618,6 +618,7 @@ authForm.addEventListener("submit",async event=>{
   const m = authModes[authMode];
   if(m.email && !/^\S+@\S+\.\S+$/.test(email)) return showAuthMessage("이메일 주소를 확인해 주세요.");
   if(m.password && password.length < 8) return showAuthMessage("비밀번호는 8자 이상이어야 합니다.");
+  if((authMode === "signup" || authMode === "newpass") && !(/[A-Za-z]/.test(password) && /\d/.test(password))) return showAuthMessage("비밀번호에 영문과 숫자를 모두 넣어 주세요.");
   if(authMode === "signup" && !document.querySelector("#authConsent").checked) return showAuthMessage("이용약관과 개인정보 처리방침에 동의해 주세요.");
   authSubmit.disabled = true;
   showAuthMessage("처리 중…", true);
