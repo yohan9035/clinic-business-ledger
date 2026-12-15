@@ -610,6 +610,7 @@ toggleMode.addEventListener("click",()=>setAuthMode(authModes[authMode].next));
 forgot.addEventListener("click",()=>setAuthMode("reset"));
 authForm.addEventListener("submit",async event=>{
   event.preventDefault();
+  signedOutNotice = "";
   if(!db) return showAuthMessage("서버 연결 설정이 아직 끝나지 않았습니다.");
   const email = authEmail.value.trim();
   const password = authPassword.value;
@@ -675,6 +676,7 @@ async function enterApp(account){
   render();
   if(!dirty) setStatus("클라우드에 저장됨");
 }
+let signedOutNotice = "";
 function leaveApp(){
   user = null;
   dirty = false;
@@ -683,6 +685,7 @@ function leaveApp(){
   view.innerHTML = "";
   document.body.classList.add("signed-out");
   setAuthMode("login");
+  if(signedOutNotice) showAuthMessage(signedOutNotice, true);
 }
 document.querySelector("#logout").addEventListener("click",async()=>{
   if(dirty || saving){
@@ -704,6 +707,25 @@ if(linkParams.get("error") || linkParams.get("error_code")){
     ? "메일 링크가 만료되었거나 이미 사용되었습니다. 다시 요청해 주세요."
     : "메일 링크를 처리하지 못했습니다. 다시 시도해 주세요.");
 }
+document.querySelector("#withdraw").addEventListener("click",async()=>{
+  const answer = prompt("탈퇴하면 계정과 모든 가계부 기록이 영구 삭제되며 되돌릴 수 없습니다.\n계속하려면 '탈퇴'라고 입력하세요.");
+  if(answer === null) return;
+  if(answer.trim() !== "탈퇴"){ alert("'탈퇴'라고 정확히 입력해야 탈퇴됩니다."); return; }
+  clearTimeout(saveTimer);
+  dirty = false;
+  setStatus("탈퇴 처리 중…");
+  const {error} = await db.rpc("delete_my_account");
+  if(error){
+    setStatus("탈퇴 실패 · 잠시 후 다시 시도하세요");
+    alert("탈퇴를 처리하지 못했습니다. (" + error.message + ")");
+    return;
+  }
+  try { localStorage.removeItem(storageKey); } catch {}
+  localData = null;
+  signedOutNotice = "탈퇴가 완료되었습니다. 그동안 이용해 주셔서 감사합니다.";
+  await db.auth.signOut({scope:"local"});
+  leaveApp();
+});
 if(!db){
   setAuthMode("login","서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.");
   authSubmit.disabled = true;

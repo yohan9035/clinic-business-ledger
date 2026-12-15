@@ -31,3 +31,20 @@ create policy "본인 가계부 수정" on public.ledgers
   for update to authenticated
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
+
+-- 회원 탈퇴: 로그인한 본인 계정만 삭제합니다. 가계부(ledgers)는 계정과 함께 자동 삭제됩니다.
+create or replace function public.delete_my_account()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in';
+  end if;
+  delete from auth.users where id = auth.uid();
+end;
+$$;
+revoke execute on function public.delete_my_account() from public, anon;
+grant execute on function public.delete_my_account() to authenticated;
