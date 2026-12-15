@@ -352,7 +352,7 @@ function entryPanel(type){
     return `<div class="entryrow ${type}" data-type="${type}" data-slot="${i}">
     <input aria-label="${schema.label} ${i+1}" placeholder="${schema.label} ${i+1}" value="${safe(row.name)}" maxlength="80" data-field="name">
     <input aria-label="${schema.label} ${i+1} 금액" inputmode="numeric" placeholder="0원" value="${fmt(row.amount)}" data-field="amount">
-    ${type==="transfer"?`<div class="rec">${rule?`<small>${ending?"이달 종료":"정기결제"}</small>`:""}<button class="soft" data-rec="${i}" ${ending?"disabled":""} aria-label="${i+1}번 정기결제 ${rule?"해지":"시작"}">${rule?"해지":"정기결제 시작"}</button><button class="soft delete-row" data-delete-transfer="${i}" aria-label="${i+1}번 계좌이체 행 삭제" ${!row.name&&!row.amount?"disabled":""}>삭제</button></div>`:""}</div>`;
+    ${type==="transfer"?`<div class="rec">${rule?`<small>${ending?"이달 종료":"정기결제"}</small>`:""}<button class="soft" data-rec="${i}" ${ending?"disabled":""} aria-label="${i+1}번 정기결제 ${rule?"해지":"시작"}">${rule?"해지":"정기결제 시작"}</button><button class="soft delete-row" data-delete-row="transfer" data-slot-index="${i}" aria-label="${i+1}번 계좌이체 행 삭제" ${!row.name&&!row.amount?"disabled":""}>삭제</button></div>`:`<button class="soft delete-row" data-delete-row="${type}" data-slot-index="${i}" aria-label="${schema.label} ${i+1} 삭제" ${!row.name&&!row.amount?"disabled":""}>삭제</button>`}</div>`;
   }).join("")}</section>`;
 }
 function assetPlan(asset){
@@ -542,18 +542,18 @@ function toggleRecurring(i){
   render();
   view.querySelector(`[data-rec="${i}"]`)?.focus({preventScroll:true});
 }
-function clearTransferRow(slot){
+function clearEntryRow(type,slot){
   const entries=data.entries[key(year,month)] ??= {};
-  const transfers=entries.transfer ??= {};
-  if(recurring(year,month,slot)){
+  const rows=entries[type] ??= {};
+  if(type==="transfer" && recurring(year,month,slot)){
     // A blank monthly override keeps the scheduled item from refilling this month.
-    transfers[slot]={...blank};
+    rows[slot]={...blank};
   } else {
-    delete transfers[slot];
+    delete rows[slot];
   }
   save();
   render();
-  view.querySelector(`[data-type="transfer"][data-slot="${slot}"] [data-field="name"]`)?.focus({preventScroll:true});
+  view.querySelector(`[data-type="${type}"][data-slot="${slot}"] [data-field="name"]`)?.focus({preventScroll:true});
 }
 function addEntrySlot(type){
   const slot=entryCount(year,month,type);
@@ -572,7 +572,7 @@ document.addEventListener("click",event=>{
   if(button.dataset.costDetail) showCostDetails(+button.dataset.costDetail);
   if(button.dataset.month){month=+button.dataset.month;tab="entry";render();window.scrollTo(0,0);}
   if(button.dataset.rec!=null) toggleRecurring(+button.dataset.rec);
-  if(button.dataset.deleteTransfer!=null) clearTransferRow(+button.dataset.deleteTransfer);
+  if(button.dataset.deleteRow) clearEntryRow(button.dataset.deleteRow,+button.dataset.slotIndex);
   if(button.hasAttribute("data-add-asset") || button.dataset.removeAsset!=null){
     const values=data.entries[key(year,month)] ??= {};
     const list=values.assets ??= [];
@@ -614,7 +614,7 @@ view.addEventListener("input",event=>{
   const input=event.target;
   if(input.dataset.field){
     const entryRow=input.closest(".entryrow");
-    const clearButton=entryRow.querySelector("[data-delete-transfer]");
+    const clearButton=entryRow.querySelector("[data-delete-row]");
     input.setCustomValidity("");
     const {type,slot}=entryRow.dataset;
     const values=data.entries[key(year,month)] ??= {};
