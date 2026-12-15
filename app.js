@@ -169,10 +169,29 @@ function ownerBreakdown(ledger){
     <div><dt>${month}월 본인분 합계</dt><dd>${money(monthlyTotal)}</dd></div>
   </dl><p class="hint">연간 추정 합계 ${money(ledger.ownerCosts+ledger.ownerPension)} · 원장 본인분 보험료 차감 전 예상 사업소득 기준</p>`;
 }
+function previousMonth(y,m){
+  return m===1 ? {y:y-1,m:12} : {y,m:m-1};
+}
+function copyPreviousPayroll(){
+  const prev=previousMonth(year,month);
+  const source=payrollFor(prev.y,prev.m);
+  if(!source.gross && !source.net) return;
+  const values=data.entries[key(year,month)] ??= {};
+  const current=values.payroll ?? {};
+  if((current.gross || current.net) && !confirm(`${month}월에 이미 입력한 인건비가 있습니다. ${prev.m}월 금액으로 바꿀까요?`)) return;
+  values.payroll={gross:source.gross ?? "",net:source.net ?? ""};
+  save();
+  render();
+  view.querySelector("[data-copy-payroll]")?.focus({preventScroll:true});
+}
 function payrollPanel(ledger){
   const payroll=payrollFor(year,month);
   const input=(id,label)=>`<label>${label}<input data-payroll="${id}" inputmode="numeric" placeholder="0원" value="${fmt(payroll[id]??"")}"></label>`;
-  return `<section class="panel wide payroll"><div class="panelhead"><div><h3>인건비와 사대보험</h3>
+  const prev=previousMonth(year,month);
+  const prevPayroll=payrollFor(prev.y,prev.m);
+  const hasPrev=Boolean(prevPayroll.gross || prevPayroll.net);
+  const copyButton=`<button class="soft copy-prev" data-copy-payroll ${hasPrev?"":"disabled"} title="${hasPrev?`${prev.y}년 ${prev.m}월 급여총합계 ${money(numeric(prevPayroll.gross))}, 차인지급액 ${money(numeric(prevPayroll.net))}`:`${prev.y}년 ${prev.m}월에 입력된 인건비가 없습니다`}">전월 동일</button>`;
+  return `<section class="panel wide payroll"><div class="panelhead"><div><div class="entry-panel-title"><h3>인건비와 사대보험</h3>${copyButton}</div>
     <p class="hint">급여대장에 있는 전체 직원의 급여총합계와 차인지급액을 입력하세요. 급여총합계로 사업주 부담 보험료를 추정하고, 차인지급액과 합산해 선택한 달의 비용에 반영합니다.</p></div></div>
     <div class="payroll-fields taxfields">
       ${input("gross","급여총합계 (세전)")}${input("net","차인지급액 (직원 실수령 합계)")}
@@ -560,6 +579,7 @@ document.addEventListener("click",event=>{
   if(button.dataset.tab){tab=button.dataset.tab;render();window.scrollTo(0,0);}
   if(button.dataset.addEntry) addEntrySlot(button.dataset.addEntry);
   if(button.dataset.costDetail) showCostDetails(+button.dataset.costDetail);
+  if(button.hasAttribute("data-copy-payroll")) copyPreviousPayroll();
   if(button.dataset.month){month=+button.dataset.month;tab="entry";render();window.scrollTo(0,0);}
   if(button.dataset.rec!=null) toggleRecurring(+button.dataset.rec);
   if(button.dataset.deleteRow) clearEntryRow(button.dataset.deleteRow,+button.dataset.slotIndex);
