@@ -192,6 +192,15 @@ function copyPreviousPayroll(){
   render();
   view.querySelector("[data-copy-payroll]")?.focus({preventScroll:true});
 }
+function clearPayroll(){
+  const values=data.entries[key(year,month)];
+  if(!values?.payroll) return;
+  if(!confirm(`${month}월 인건비(급여총합계, 차인지급액)를 삭제할까요?`)) return;
+  delete values.payroll;
+  save();
+  render();
+  view.querySelector("[data-copy-payroll]")?.focus({preventScroll:true});
+}
 function payrollPanel(ledger){
   const payroll=payrollFor(year,month);
   const input=(id,label)=>`<label>${label}<input data-payroll="${id}" inputmode="numeric" placeholder="0원" value="${fmt(payroll[id]??"")}"></label>`;
@@ -199,7 +208,9 @@ function payrollPanel(ledger){
   const prevPayroll=payrollFor(prev.y,prev.m);
   const hasPrev=Boolean(prevPayroll.gross || prevPayroll.net);
   const copyButton=`<button class="soft copy-prev" data-copy-payroll ${hasPrev?"":"disabled"} title="${hasPrev?`${prev.y}년 ${prev.m}월 급여총합계 ${money(numeric(prevPayroll.gross))}, 차인지급액 ${money(numeric(prevPayroll.net))}`:`${prev.y}년 ${prev.m}월에 입력된 인건비가 없습니다`}">전월 동일</button>`;
-  return `<section class="panel wide payroll"><div class="panelhead"><div><div class="entry-panel-title"><h3>인건비와 사대보험</h3>${copyButton}</div>
+  const hasPayroll=Boolean(payroll.gross || payroll.net);
+  const clearButton=`<button class="soft delete-row copy-prev" data-clear-payroll ${hasPayroll?"":"disabled"} aria-label="${month}월 인건비 삭제">삭제</button>`;
+  return `<section class="panel wide payroll"><div class="panelhead"><div><div class="entry-panel-title"><h3>인건비와 사대보험</h3>${copyButton}${clearButton}</div>
     <p class="hint">급여대장에 있는 전체 직원의 급여총합계와 차인지급액을 입력하세요. 급여총합계로 사업주 부담 보험료를 추정하고, 차인지급액과 합산해 선택한 달의 비용에 반영합니다.</p></div></div>
     <div class="payroll-fields taxfields">
       ${input("gross","급여총합계 (세전)")}${input("net","차인지급액 (직원 실수령 합계)")}
@@ -347,8 +358,35 @@ function overview(){
   const {rows}=yearLedger(year);
   const total=annual(rows);
   return heading(year+"년 연간 현황","월별 매출과 비용으로 병·의원의 손익을 확인하세요.",'<button class="primary" data-tab="entry">월별 입력</button>')+
-    metrics(total)+chart(rows)+`<section class="panel"><div class="panelhead"><div><h2>월별 손익 내역</h2><p class="hint">입력 금액과 해당 월의 정기결제·직원 인건비·감가상각비를 합산합니다. 감가상각 자산을 산 달에는 카드·이체에 들어 있는 구입금액을 뺍니다.</p></div><button class="soft" data-tab="tax">소득세 예측</button></div>
-    <div class="scroll"><table><thead><tr><th scope="col">월</th><th scope="col">매출</th><th scope="col">비용</th><th scope="col">소득</th><th scope="col">소득률</th><th scope="col">비용 내역</th></tr></thead><tbody>${rows.map((row,i)=>`<tr><td><button class="linkbtn" data-month="${i+1}">${i+1}월</button></td>${summaryCells(row)}<td><button class="soft" data-cost-detail="${i+1}" aria-label="${i+1}월 비용 상세보기">상세보기</button></td></tr>`).join("")}</tbody><tfoot><tr><td>연간 합계</td>${summaryCells(total)}<td></td></tr></tfoot></table></div></section><dialog id="costDetails" class="cost-details" aria-labelledby="costDetailsTitle"></dialog>`;
+    metrics(total)+chart(rows)+`<section class="panel"><div class="panelhead"><div><h2>월별 손익 내역</h2><p class="hint">입력 금액과 해당 월의 정기결제·직원 인건비·감가상각비를 합산합니다. 감가상각 자산을 산 달에는 카드·이체에 들어 있는 구입금액을 뺍니다.</p><p class="hint">삭제를 누르면 그 달 입력이 모두 지워지고, 그 달 이후의 정기결제도 모두 해제됩니다. 필요한 정기결제는 다시 시작해 주세요.</p></div><button class="soft" data-tab="tax">소득세 예측</button></div>
+    <div class="scroll"><table><thead><tr><th scope="col">월</th><th scope="col">매출</th><th scope="col">비용</th><th scope="col">소득</th><th scope="col">소득률</th><th scope="col">비용 내역 · 삭제</th></tr></thead><tbody>${rows.map((row,i)=>`<tr><td><button class="linkbtn" data-month="${i+1}">${i+1}월</button></td>${summaryCells(row)}<td><div class="rowbtns"><button class="soft" data-cost-detail="${i+1}" aria-label="${i+1}월 비용 상세보기">상세보기</button><button class="soft delete-row" data-delete-month="${i+1}" aria-label="${i+1}월 전체 삭제" ${monthHasData(year,i+1)?"":"disabled"}>삭제</button></div></td></tr>`).join("")}</tbody><tfoot><tr><td>연간 합계</td>${summaryCells(total)}<td></td></tr></tfoot></table></div></section><dialog id="costDetails" class="cost-details" aria-labelledby="costDetailsTitle"></dialog>`;
+}
+// 월 전체 삭제: 그 달 입력을 모두 지우고, 그 달 이후의 정기결제를 해제한다.
+function monthHasData(y,m){
+  const values=data.entries[key(y,m)];
+  const time=stamp(y,m);
+  const filled=values && Object.keys(values).some(k=>k!=="counts");
+  const scheduled=data.rules.some(rule=>rule.start<=time && (rule.end===null || rule.end>=time));
+  return Boolean(filled || scheduled);
+}
+function deleteMonth(m){
+  const time=stamp(year,m);
+  const affected=data.rules.filter(rule=>rule.end===null || rule.end>=time);
+  const assets=assetList(year,m).filter(a=>numeric(a?.amount)>0).length;
+  const lines=[`${year}년 ${m}월에 입력한 매출, 카드·계좌이체 비용, 인건비, 감가상각 자산을 모두 삭제합니다.`];
+  if(affected.length) lines.push(`${m}월 이후의 정기결제 ${affected.length}건도 모두 해제됩니다. ${m}월 이전 달에는 그대로 남습니다.`);
+  if(assets) lines.push(`이 달에 등록한 감가상각 자산 ${assets}건도 삭제되어, 이후 달의 감가상각비도 함께 사라집니다.`);
+  lines.push("삭제한 내용은 되돌릴 수 없습니다. 계속할까요?");
+  if(!confirm(lines.join("\n\n"))) return;
+  delete data.entries[key(year,m)];
+  data.rules=data.rules.flatMap(rule=>{
+    if(rule.end!==null && rule.end<time) return [rule];      // 이미 끝난 정기결제는 그대로
+    if(rule.start>=time) return [];                           // 이 달 이후 시작한 것은 삭제
+    return [{...rule,end:time-1}];                            // 이전부터 이어지던 것은 전달까지만
+  });
+  save();
+  render();
+  if(affected.length) alert(`${m}월 이후의 정기결제가 모두 해제되었습니다.\n계속 필요한 정기결제는 해당 월의 '월별 입력 → 계좌이체 비용'에서 항목과 금액을 넣고 '정기결제 시작'을 다시 눌러 주세요.`);
 }
 function costDetailContent(y,m,row){
   const body=row.costItems.length
@@ -550,7 +588,7 @@ function render(){
 // Read-only member view: every field and every editing button is disabled.
 function lockView(){
   view.querySelectorAll("input,select,textarea").forEach(el=>{el.disabled=true;});
-  view.querySelectorAll("[data-add-entry],[data-rec],[data-delete-row],[data-add-asset],[data-remove-asset],[data-copy-payroll],[data-add-item],[data-remove-item]").forEach(el=>{el.disabled=true;});
+  view.querySelectorAll("[data-add-entry],[data-rec],[data-delete-row],[data-add-asset],[data-remove-asset],[data-copy-payroll],[data-clear-payroll],[data-delete-month],[data-add-item],[data-remove-item]").forEach(el=>{el.disabled=true;});
 }
 // ---------- 관리자 화면 ----------
 const when=value=>value?new Date(value).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",year:"2-digit",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
@@ -764,6 +802,8 @@ document.addEventListener("click",event=>{
   if(button.dataset.addEntry) addEntrySlot(button.dataset.addEntry);
   if(button.dataset.costDetail) showCostDetails(+button.dataset.costDetail);
   if(button.hasAttribute("data-copy-payroll")) copyPreviousPayroll();
+  if(button.hasAttribute("data-clear-payroll")) clearPayroll();
+  if(button.dataset.deleteMonth) deleteMonth(+button.dataset.deleteMonth);
   if(button.dataset.month){month=+button.dataset.month;tab="entry";render();window.scrollTo(0,0);}
   if(button.dataset.rec!=null) toggleRecurring(+button.dataset.rec);
   if(button.dataset.deleteRow) clearEntryRow(button.dataset.deleteRow,+button.dataset.slotIndex);
@@ -854,6 +894,8 @@ view.addEventListener("input",event=>{
     save();
     refreshEntryTotals();
     document.querySelector("#payrollResult").innerHTML=payrollBreakdown(payroll);
+    const clearPayrollButton=document.querySelector("[data-clear-payroll]");
+    if(clearPayrollButton) clearPayrollButton.disabled=!(payroll.gross || payroll.net);
   }
   if(input.dataset.itemField){
     const {itemType,itemIndex}=input.closest(".taxitem").dataset;

@@ -34,3 +34,4 @@
 .admintable{white-space:normal}.admintable .actions{display:table-cell;min-width:170px}.actionbtns{display:flex;flex-wrap:wrap;gap:6px}.actionbtns .soft,.actionbtns .primary{padding:6px 10px;font-size:13px}.admintable .emailcell{white-space:nowrap}.admintable td:nth-child(3){white-space:nowrap}
 .nowrap{white-space:nowrap}
 #adminNav[hidden],#adminNav [hidden]{display:none!important}
+.rowbtns{display:flex;gap:6px;justify-content:flex-end}.rowbtns .soft{padding:7px 11px;font-size:13px}
