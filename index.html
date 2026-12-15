@@ -1,4 +1,4 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="택스닥터가 만든 사업자용 가계부 · 월별 매출과 비용, 연말 소득세 예측"><title>택스차트 · 사업자용 가계부</title><link rel="icon" href="assets/taxdoctor-logo.jpg"><link rel="stylesheet" href="style.css?v=20261215-3"><script src="config.js?v=20261215-3" defer></script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script><script src="app.js?v=20261215-3" defer></script></head><body class="signed-out">
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="택스닥터가 만든 사업자용 가계부 · 월별 매출과 비용, 연말 소득세 예측"><title>택스차트 · 사업자용 가계부</title><link rel="icon" href="assets/taxdoctor-logo.jpg"><link rel="stylesheet" href="style.css?v=20261215-4"><script src="config.js?v=20261215-4" defer></script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script><script src="app.js?v=20261215-4" defer></script></head><body class="signed-out">
 <div id="auth" class="auth"><form id="authForm" class="authcard" novalidate>
 <div class="brand"><span class="brandmark"><img src="assets/taxdoctor-logo.jpg" alt="택스닥터 로고"></span><div><strong>택스차트</strong><small>사업자용 가계부</small></div></div>
 <h1 id="authTitle">로그인</h1><p class="hint" id="authHint">가계부를 보려면 로그인하세요.</p>
@@ -12,6 +12,7 @@
 <div id="gate" class="auth gate"><div class="authcard" id="gateCard" aria-live="polite"></div></div>
 <aside class="sidebar"><div class="brand"><span class="brandmark"><img src="assets/taxdoctor-logo.jpg" alt="택스닥터 로고"></span><div><strong>택스차트</strong><small>사업자용 가계부</small></div></div><nav aria-label="관리자 메뉴" id="adminNav" hidden>
 <button data-tab="members"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5M16 5.5a3 3 0 0 1 0 5.6M18 14.3c1.5.7 2.4 2.3 2.6 4.7"/></svg> 회원 목록</button>
+<button data-tab="analysis"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg> 소득률 분석</button>
 <button data-tab="admins" class="master-only"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg> 관리자 관리</button>
 <button data-tab="logs" class="master-only"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg> 관리 기록</button>
 </nav><nav aria-label="주 메뉴" id="nav">

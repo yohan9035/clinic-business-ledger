@@ -41,7 +41,7 @@ const key = (y,m) => y+"-"+m;
 let user = null;
 let adminRole = null;      // "master" | "viewer" | null
 let viewingMember = null;  // {id,email,readOnly} while an admin opens a member ledger
-const adminCache = {members:null,admins:null,logs:null};
+const adminCache = {members:null,analysis:null,admins:null,logs:null};
 let memberFilter = "";
 const adminFlag = "taxchart-admin-login";
 let saveTimer = null;
@@ -330,8 +330,8 @@ function taxAmount(base){
   }
   return Math.floor(tax/100);
 }
-const labels={overview:"연간 현황",entry:"월별 입력",tax:"소득세 예측",members:"회원 목록",admins:"관리자 관리",logs:"관리 기록"};
-const adminTabs=["members","admins","logs"];
+const labels={overview:"연간 현황",entry:"월별 입력",tax:"소득세 예측",members:"회원 목록",analysis:"소득률 분석",admins:"관리자 관리",logs:"관리 기록"};
+const adminTabs=["members","analysis","admins","logs"];
 // 귀속연도: 2026년부터 10년 (해가 지나 2035년을 넘기면 올해까지 늘어남)
 const firstYear=2026;
 const lastYear=Math.max(firstYear+9,currentYear);
@@ -579,9 +579,10 @@ function render(){
     if(button.dataset.tab===tab) button.setAttribute("aria-current","page");
     else button.removeAttribute("aria-current");
   });
-  view.innerHTML=({overview,entry,tax:taxPage,members:membersPage,admins:adminsPage,logs:logsPage})[tab]();
+  document.body.classList.toggle("show-year",tab==="analysis");
+  view.innerHTML=({overview,entry,tax:taxPage,members:membersPage,analysis:analysisPage,admins:adminsPage,logs:logsPage})[tab]();
   if(viewingMember && !adminTabs.includes(tab)){
-    view.insertAdjacentHTML("afterbegin",`<div class="member-banner ${viewingMember.readOnly?"":"editing"}"><div><strong>${safe(viewingMember.email)}</strong> 회원의 가계부 · ${viewingMember.readOnly?"보기 전용":"편집 중 (바꾼 내용이 회원 가계부에 바로 저장됩니다)"}</div><button class="soft" data-exit-member>회원 목록으로</button></div>`);
+    view.insertAdjacentHTML("afterbegin",`<div class="member-banner ${viewingMember.readOnly?"":"editing"}"><div><strong>${safe(viewingMember.email)}</strong> 회원의 가계부 · ${viewingMember.readOnly?"보기 전용":"편집 중 (바꾼 내용이 회원 가계부에 바로 저장됩니다)"}</div><button class="soft" data-exit-member>목록으로</button></div>`);
     if(viewingMember.readOnly) lockView();
   }
 }
@@ -599,7 +600,7 @@ async function adminCall(name,args){
   return result;
 }
 async function loadAdmin(kind){
-  const fn={members:"admin_list_members",admins:"admin_list_admins",logs:"admin_recent_logs"}[kind];
+  const fn={members:"admin_list_members",analysis:"admin_all_ledgers",admins:"admin_list_admins",logs:"admin_recent_logs"}[kind];
   try { adminCache[kind]=await adminCall(fn) ?? []; }
   catch(error){ adminCache[kind]=[]; alert("목록을 불러오지 못했습니다. ("+error.message+")"); }
   if(tab===kind && !viewingMember) render();
@@ -676,7 +677,7 @@ function adminsPage(){
     ${adminCache.admins.map(a=>`<tr><td class="emailcell">${safe(a.email)}</td><td><span class="rolebadge small">${roleName[a.role]||a.role}</span></td><td>${a.signed_up?"가입 완료":'<span class="muted">아직 가입 전</span>'}</td><td>${safe(a.invited_by||"—")}</td><td>${when(a.created_at)}</td><td>${a.role==="master"?"":`<button class="soft delete-row" data-remove-admin="${safe(a.email)}">해제</button>`}</td></tr>`).join("")}
     </tbody></table></div></section>`;
 }
-const actionName={view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
+const actionName={summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
 function logsPage(){
   if(!adminCache.logs){ loadAdmin("logs"); return heading("관리 기록","불러오는 중입니다…"); }
   return heading("관리 기록","관리자가 회원 정보를 열람·편집·삭제한 기록입니다. (최근 200건)",'<button class="soft" data-refresh="logs">새로고침</button>')+
@@ -684,12 +685,89 @@ function logsPage(){
     ${adminCache.logs.length?adminCache.logs.map(g=>`<tr><td>${when(g.at)}</td><td class="emailcell">${safe(g.admin_email)}</td><td>${actionName[g.action]||safe(g.action)}</td><td class="emailcell">${safe(g.target_email||"—")}</td></tr>`).join(""):'<tr><td colspan="4" class="empty">기록이 없습니다.</td></tr>'}
     </tbody></table></div><p class="hint">개인정보 보호를 위해 관리 기록은 지울 수 없게 되어 있습니다.</p></section>`;
 }
+// ---------- 소득률 분석 (관리자·마스터) ----------
+const analysisState={basis:"entered",min:"",max:"",sort:"rate",q:"",approvedOnly:true};
+const analysisMemo={key:null,rows:[]};
+// 회원 가계부 화면과 같은 계산식(yearLedger)으로 연간 합계를 낸다.
+function summarizeMember(raw,y,basis){
+  const saved=data;
+  try {
+    const copy=normalize(structuredClone(raw ?? {}));
+    if(basis==="projection") copy.tax[y]={...(copy.tax[y]||{}),mode:"average"};
+    data=copy;
+    const ledger=yearLedger(y);
+    const total=basis==="projection"
+      ? {sales:ledger.projection.sales,cost:ledger.projection.cost,income:ledger.projection.income}
+      : annual(ledger.rows);
+    return {...total,months:ledger.rows.filter(r=>r.hasManual).length,rate:total.sales>0?100*total.income/total.sales:null};
+  } catch { return null; }
+  finally { data=saved; }
+}
+function analysisRowsData(){
+  const memoKey=`${year}|${analysisState.basis}|${adminCache.analysis?.length}`;
+  if(analysisMemo.key!==memoKey){
+    analysisMemo.rows=(adminCache.analysis||[]).map(m=>({...m,summary:summarizeMember(m.ledger,year,analysisState.basis)})).filter(m=>m.summary);
+    analysisMemo.key=memoKey;
+  }
+  const min=analysisState.min===""?null:Number(analysisState.min);
+  const max=analysisState.max===""?null:Number(analysisState.max);
+  const q=analysisState.q.trim().toLowerCase();
+  const list=analysisMemo.rows.filter(m=>{
+    if(analysisState.approvedOnly && m.status!=="approved") return false;
+    if(q && ![m.email,m.clinic_name,m.owner_name].some(v=>String(v||"").toLowerCase().includes(q))) return false;
+    const r=m.summary.rate;
+    if(min!==null && (r===null || r<min)) return false;
+    if(max!==null && (r===null || r>max)) return false;
+    return true;
+  });
+  const by={rate:(a,b)=>(b.summary.rate??-Infinity)-(a.summary.rate??-Infinity),rateAsc:(a,b)=>(a.summary.rate??Infinity)-(b.summary.rate??Infinity),sales:(a,b)=>b.summary.sales-a.summary.sales,income:(a,b)=>b.summary.income-a.summary.income};
+  return list.sort(by[analysisState.sort]||by.rate);
+}
+const pct=r=>r===null?"—":r.toFixed(1)+"%";
+function analysisSummary(list){
+  const withSales=list.filter(m=>m.summary.sales>0);
+  const sales=withSales.reduce((t,m)=>t+m.summary.sales,0);
+  const income=withSales.reduce((t,m)=>t+m.summary.income,0);
+  return `<strong>${list.length}명</strong> · 평균 소득률(매출 합계 기준) <strong>${sales>0?pct(100*income/sales):"—"}</strong> · 매출 합계 ${money(sales)}`;
+}
+function analysisRows(list){
+  if(!list.length) return '<tr><td colspan="8" class="empty">조건에 맞는 회원이 없습니다.</td></tr>';
+  return list.map(m=>{const t=m.summary; return `<tr>
+    <td>${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name||"")} 원장`:'<span class="muted">정보 미제출</span>'}${m.status&&m.status!=="approved"?`<br><span class="statusbadge ${m.status}">${statusName[m.status]}</span>`:""}</td>
+    <td class="emailcell">${safe(m.email)}</td>
+    <td class="num">${t.months}개월</td>
+    <td class="num">${money(t.sales)}</td><td class="num">${money(t.cost)}</td>
+    <td class="num ${t.income<0?"negative":""}">${money(t.income)}</td>
+    <td class="num"><span class="ratecell"><b style="width:${t.rate===null?0:Math.max(0,Math.min(100,t.rate))}%"></b><em>${pct(t.rate)}</em></span></td>
+    <td><button class="soft" data-view-member="${m.user_id}" data-email="${safe(m.email)}">보기</button></td></tr>`;}).join("");
+}
+function refreshAnalysis(){
+  const list=analysisRowsData();
+  document.querySelector("#analysisRows").innerHTML=analysisRows(list);
+  document.querySelector("#analysisSummary").innerHTML=analysisSummary(list);
+}
+function analysisPage(){
+  if(!adminCache.analysis){ loadAdmin("analysis"); return heading(year+"년 소득률 분석","회원 가계부를 불러와 계산하는 중입니다…"); }
+  const list=analysisRowsData();
+  const sel=(id,opts)=>`<select data-analysis="${id}">${opts.map(([v,t])=>`<option value="${v}" ${analysisState[id]===v?"selected":""}>${t}</option>`).join("")}</select>`;
+  return heading(year+"년 소득률 분석","회원들의 연간 매출·비용·소득률을 비교합니다. 연도는 오른쪽 위 귀속연도에서 바꿀 수 있습니다.",'<button class="soft" data-refresh="analysis">새로고침</button>')+
+    `<section class="panel"><div class="analysisfilters">
+      <label>계산 기준${sel("basis",[["entered","입력한 금액 (현재까지)"],["projection","연말 예상 (미입력 월 평균)"]])}</label>
+      <label>소득률<span class="rangeinputs"><input data-analysis="min" inputmode="decimal" placeholder="예: 40" value="${safe(analysisState.min)}"><span>% 이상</span><input data-analysis="max" inputmode="decimal" placeholder="" value="${safe(analysisState.max)}"><span>% 이하</span></span></label>
+      <label>정렬${sel("sort",[["rate","소득률 높은 순"],["rateAsc","소득률 낮은 순"],["sales","매출 많은 순"],["income","소득 많은 순"]])}</label>
+      <label>검색<input type="search" data-analysis="q" placeholder="한의원, 원장, 이메일" value="${safe(analysisState.q)}"></label>
+      <label class="checkline"><input type="checkbox" data-analysis="approvedOnly" ${analysisState.approvedOnly?"checked":""}>승인된 회원만</label>
+    </div>
+    <p class="analysissummary" id="analysisSummary">${analysisSummary(list)}</p>
+    <div class="scroll"><table class="admintable"><thead><tr><th>사업장 · 원장</th><th>이메일</th><th class="num">입력 월</th><th class="num">매출</th><th class="num">비용</th><th class="num">소득</th><th class="num">소득률</th><th>가계부</th></tr></thead><tbody id="analysisRows">${analysisRows(list)}</tbody></table></div>
+    <p class="hint">회원 가계부 화면과 같은 계산식(정기결제·인건비·사대보험·감가상각·원장 보험료 추정 포함)으로 계산합니다. 소득률 = 소득 ÷ 매출. 매출이 없는 회원은 소득률 조건을 넣으면 목록에서 빠집니다. 이 화면을 열면 관리 기록에 남습니다.</p></section>`;
+}
 async function openMember(id,email,readOnly){
   setStatus("회원 가계부를 여는 중…");
   try {
     const ledger=await adminCall("admin_get_ledger",{target:id});
     data=normalize(ledger);
-    viewingMember={id,email,readOnly};
+    viewingMember={id,email,readOnly,back:adminTabs.includes(tab)?tab:"members"};
     tab="entry";
     month=currentMonth;
     render();
@@ -700,7 +778,7 @@ async function openMember(id,email,readOnly){
     alert("회원 가계부를 열지 못했습니다. ("+error.message+")");
   }
 }
-async function exitMember(nextTab="members"){
+async function exitMember(nextTab=viewingMember?.back||"members"){
   if(dirty || saving){
     while(saving) await new Promise(r=>setTimeout(r,100));
     await flush();
@@ -709,7 +787,7 @@ async function exitMember(nextTab="members"){
   dirty=false;
   viewingMember=null;
   data=normalize(null);
-  adminCache.members=null;
+  if(nextTab==="members") adminCache.members=null;
   if(nextTab==="logs") adminCache.logs=null;
   tab=nextTab;
   setStatus("관리자 모드");
@@ -846,6 +924,13 @@ function refreshEntryTotals(){
 }
 view.addEventListener("input",event=>{
   const input=event.target;
+  if(input.dataset.analysis && input.tagName==="INPUT" && input.type!=="checkbox"){
+    const id=input.dataset.analysis;
+    analysisState[id]=id==="q"?input.value:input.value.replace(/[^0-9.\-]/g,"");
+    if(id!=="q") input.value=analysisState[id];
+    refreshAnalysis();
+    return;
+  }
   if(input.hasAttribute("data-member-search")){
     memberFilter=input.value;
     document.querySelector("#memberRows").innerHTML=memberRows();
@@ -925,6 +1010,12 @@ view.addEventListener("submit",event=>{
 });
 view.addEventListener("change",event=>{
   const input=event.target;
+  if(input.dataset.analysis && (input.tagName==="SELECT" || input.type==="checkbox")){
+    analysisState[input.dataset.analysis]=input.type==="checkbox"?input.checked:input.value;
+    if(input.dataset.analysis==="basis") analysisMemo.key=null;
+    refreshAnalysis();
+    return;
+  }
   if(input.tagName!=="SELECT" || !input.dataset.tax) return;
   const settings=data.tax[year] ??= {};
   if(input.dataset.tax==="cutoff" && input.value==="") delete settings.cutoff;
@@ -1239,7 +1330,8 @@ function leaveApp(){
   user = null;
   adminRole = null;
   viewingMember = null;
-  adminCache.members = adminCache.admins = adminCache.logs = null;
+  adminCache.members = adminCache.analysis = adminCache.admins = adminCache.logs = null;
+  analysisMemo.key = null;
   memberFilter = "";
   memberStatusFilter = "all";
   try { sessionStorage.removeItem(adminFlag); } catch {}
