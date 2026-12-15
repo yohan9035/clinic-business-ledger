@@ -603,6 +603,7 @@ function koreanError(error){
   if(/email not confirmed/i.test(text)) return "가입 확인 메일의 링크를 먼저 눌러 주세요.";
   if(/already registered|already been registered|already exists/i.test(text)) return "이미 가입된 이메일입니다. 로그인해 주세요.";
   if(/rate limit|too many|security purposes/i.test(text)) return "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.";
+  if(/pwned|leaked|compromised|known to be weak|easy to guess/i.test(text)) return "이 비밀번호는 다른 곳에서 유출된 적이 있어 사용할 수 없습니다. 다른 비밀번호로 정해 주세요.";
   if(/password/i.test(text) && /(short|least|weak)/i.test(text)) return "비밀번호를 영문과 숫자를 섞어 8자 이상으로 정해 주세요.";
   if(/fetch|network|failed to/i.test(text)) return "서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.";
   return "문제가 생겼습니다. (" + text + ")";
