@@ -545,11 +545,13 @@ function resetBox(){
     return `<div class="resetbox active"><div class="resethead"><strong>${year}년 연초 감가상각 리셋 적용 중</strong><button class="soft delete-row" data-cancel-reset>리셋 취소</button></div>
       <div class="resetfields"><label>${year-1}년 말 감가상각 잔액<input data-reset-field="book" inputmode="numeric" value="${fmt(current.book)}"></label><label>상각률${lifeSelect(current.life)}</label></div>
       <p class="hint asset-plan" id="resetPlan">${resetPlanText(year)}</p>
+      <p class="resetguide">전년도에 감가상각비를 전액 경비처리 하지 않은 원장님들은 연말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하시면 됩니다.</p>
       <p class="hint">${year}년 이전에 산 자산(기존 자산 이월 포함)의 자동 감가상각 대신 이 잔액으로 계산합니다. ${year}년에 새로 산 자산은 따로 상각됩니다. 다음 해에도 남은 잔액으로 이어지며, 다음 해 1월에 다시 리셋할 수 있습니다.</p></div>`;
   }
   const suggested=bookAtStart(year);
   return `<div class="resetbox"><strong>연초 감가상각 리셋</strong>
     <p class="hint">전년도에 감가상각을 한도까지 하지 않았다면 자동 계산된 금액이 실제와 맞지 않습니다. <b>${year-1}년 말 감가상각 잔액</b>(미상각잔액 합계)을 넣고 리셋하면, ${year}년 이전에 산 자산의 자동 감가상각을 끄고 이 잔액에 상각률을 곱한 <b>최대 한도액</b>으로 1월부터 다시 상각합니다.</p>
+    <p class="resetguide">전년도에 감가상각비를 전액 경비처리 하지 않은 원장님들은 연말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하시면 됩니다.</p>
     <div class="resetfields"><label>${year-1}년 말 감가상각 잔액<input id="resetBook" inputmode="numeric" placeholder="0원"></label><label>상각률${lifeSelect(5)}</label><button class="primary" data-apply-reset>리셋하고 다시 계산</button></div>
     <p class="hint">참고: 지금 자동 계산 기준 ${year-1}년 말 잔액은 <b>${money(suggested)}</b>입니다. ${suggested?'<button class="linkbtn" data-fill-reset>이 금액 넣기</button>':""}</p></div>`;
 }
