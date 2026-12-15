@@ -16,7 +16,8 @@ function normalize(raw){
     entries: isObject(source.entries) ? source.entries : {},
     rules: Array.isArray(source.rules) ? source.rules.filter(isObject) : [],
     tax: isObject(source.tax) ? source.tax : {},
-    carryAssets: Array.isArray(source.carryAssets) ? source.carryAssets.filter(isObject) : []
+    carryAssets: Array.isArray(source.carryAssets) ? source.carryAssets.filter(isObject) : [],
+    depResets: isObject(source.depResets) ? source.depResets : {}
   };
 }
 let data = normalize(null);
@@ -26,7 +27,7 @@ try {
   const saved = localStorage.getItem(storageKey);
   if (saved) localData = normalize(JSON.parse(saved));
 } catch { localData = null; }
-const hasContent = d => Boolean(d && (Object.keys(d.entries).length || d.rules.length || Object.keys(d.tax).length || d.carryAssets?.length));
+const hasContent = d => Boolean(d && (Object.keys(d.entries).length || d.rules.length || Object.keys(d.tax).length || d.carryAssets?.length || Object.keys(d.depResets||{}).length));
 let year = currentYear;
 let month = currentMonth;
 let tab = "entry";
@@ -305,15 +306,66 @@ function allAssets(){
   }
   return found;
 }
+// ---------- 연초 감가상각 리셋 ----------
+// 어느 해 1월에 전년도 말 잔액(미상각잔액 합계)을 넣으면, 그해 이전에 산 자산의 자동 상각 대신
+// 그 잔액에 상각률을 곱한 한도액으로 1월부터 다시 상각한다. 다음 리셋 전까지 해마다 이어진다.
+function resetYears(){
+  return Object.keys(data.depResets||{}).map(Number)
+    .filter(y=>isObject(data.depResets[y]) && String(data.depResets[y].book??"")!=="")
+    .sort((a,b)=>a-b);
+}
+function activeReset(y){
+  const list=resetYears().filter(r=>r<=y);
+  return list.length ? list[list.length-1] : null;
+}
+function poolSchedule(r){
+  const reset=data.depResets[r];
+  const rate=assetRates[reset?.life]||assetRates[5];
+  let book=numeric(reset?.book);
+  const out={};
+  for(let y=r; book>0 && y<r+40; y++){
+    let amount=Math.floor(book*rate);
+    if(amount<1000) amount=book;
+    out[y]=amount;
+    book-=amount;
+  }
+  return out;
+}
+// 리셋 전 참고값: 지금 계산 방식대로라면 (y-1)년 말에 남는 잔액 합계
+function bookAtStart(y){
+  const r=activeReset(y-1);
+  let total=0;
+  if(r!==null){
+    const pool=poolSchedule(r);
+    total+=numeric(data.depResets[r].book)-Object.entries(pool).filter(([yr])=>+yr<y).reduce((t,[,a])=>t+a,0);
+  } else {
+    for(const asset of data.carryAssets){
+      const book=carryBook(asset);
+      if(!book) continue;
+      total+=book.value-carrySchedule(asset).filter(row=>row.year<y).reduce((t,row)=>t+row.amount,0);
+    }
+  }
+  for(const {asset,y:py,m:pm} of allAssets()){
+    if(py>=y || (r!==null && py<r)) continue;
+    total+=numeric(asset.amount)-depreciationSchedule(asset,py,pm).filter(row=>row.year<y).reduce((t,row)=>t+row.amount,0);
+  }
+  return Math.max(0,total);
+}
 function depreciationFor(y,m){
   const items=[];
+  const reset=activeReset(y);
+  if(reset!==null){
+    const amount=monthlyShare({start:1,amount:poolSchedule(reset)[y]||0},m);
+    if(amount) items.push({name:`전년도 말 잔액 기준 감가상각 (${reset}년 1월 리셋)`,amount});
+  }
   for(const {asset,index,y:py,m:pm} of allAssets()){
     if(stamp(py,pm)>stamp(y,m)) continue;
+    if(reset!==null && py<reset) continue;
     const entry=depreciationSchedule(asset,py,pm).find(row=>row.year===y);
     const amount=monthlyShare(entry,m);
     if(amount) items.push({name:`${asset.name.trim()||"자산 "+(index+1)} (${py}년 ${pm}월 구입)`,amount});
   }
-  data.carryAssets.forEach((asset,index)=>{
+  if(reset===null) data.carryAssets.forEach((asset,index)=>{
     const entry=carrySchedule(asset).find(row=>row.year===y);
     const amount=monthlyShare(entry,m);
     const ym=parseYm(asset.acquired);
@@ -466,6 +518,7 @@ function carrySection(){
   const list=data.carryAssets;
   return `<details class="carry" ${list.length?"open":""}>
     <summary>기존 자산 이월 등록 <span>(2025년 이전 취득, ${list.length}건)</span></summary>
+    ${activeReset(year)!==null?`<p class="hint resetnote">${activeReset(year)}년 1월 리셋이 적용되어 ${year}년에는 아래 기존 자산의 자동 상각이 계산에 쓰이지 않습니다.</p>`:""}
     <p class="hint">2025년 이전에 사서 2026년에도 감가상각이 남아 있는 장비·비품을 등록하세요. 한 번만 등록하면 2026년 1월부터 다 상각될 때까지 매달 비용에 자동으로 반영됩니다. 이미 산 자산이므로 카드·계좌이체 비용에서 빼지 않습니다.</p>
     <p class="hint"><b>2025년 말 미상각잔액</b>(장부가액)을 알면 입력하세요. 모르면 비워 두세요. 취득 연월과 취득가액으로 정률법 월할 계산을 해서 자동으로 구합니다. 전년도 감가상각명세서의 기말 잔액을 넣는 것이 가장 정확합니다.</p>
     ${list.map((asset,i)=>`<div class="carryrow" data-carry="${i}">
@@ -479,6 +532,30 @@ function carrySection(){
     </div>`).join("")}
     <button class="soft" data-add-carry>+ 기존 자산 추가</button>
   </details>`;
+}
+function resetBox(){
+  const r=activeReset(year);
+  if(month!==1){
+    return r!==null ? `<p class="hint resetnote">${r}년 1월에 리셋한 잔액 기준으로 감가상각 중입니다. 리셋은 ${r}년 1월 화면에서 바꾸거나 취소할 수 있습니다.</p>` : "";
+  }
+  const current=data.depResets[year];
+  const lifeSelect=value=>`<select data-reset-field="life" aria-label="상각률">${[4,5,6].map(n=>`<option value="${n}" ${String(value??5)===String(n)?"selected":""}>내용연수 ${n}년 (상각률 ${(assetRates[n]*100).toFixed(1)}%)</option>`).join("")}</select>`;
+  if(current && String(current.book??"")!==""){
+    const amount=poolSchedule(year)[year]||0;
+    return `<div class="resetbox active"><div class="resethead"><strong>${year}년 연초 감가상각 리셋 적용 중</strong><button class="soft delete-row" data-cancel-reset>리셋 취소</button></div>
+      <div class="resetfields"><label>${year-1}년 말 감가상각 잔액<input data-reset-field="book" inputmode="numeric" value="${fmt(current.book)}"></label><label>상각률${lifeSelect(current.life)}</label></div>
+      <p class="hint asset-plan" id="resetPlan">${resetPlanText(year)}</p>
+      <p class="hint">${year}년 이전에 산 자산(기존 자산 이월 포함)의 자동 감가상각 대신 이 잔액으로 계산합니다. ${year}년에 새로 산 자산은 따로 상각됩니다. 다음 해에도 남은 잔액으로 이어지며, 다음 해 1월에 다시 리셋할 수 있습니다.</p></div>`;
+  }
+  const suggested=bookAtStart(year);
+  return `<div class="resetbox"><strong>연초 감가상각 리셋</strong>
+    <p class="hint">전년도에 감가상각을 한도까지 하지 않았다면 자동 계산된 금액이 실제와 맞지 않습니다. <b>${year-1}년 말 감가상각 잔액</b>(미상각잔액 합계)을 넣고 리셋하면, ${year}년 이전에 산 자산의 자동 감가상각을 끄고 이 잔액에 상각률을 곱한 <b>최대 한도액</b>으로 1월부터 다시 상각합니다.</p>
+    <div class="resetfields"><label>${year-1}년 말 감가상각 잔액<input id="resetBook" inputmode="numeric" placeholder="0원"></label><label>상각률${lifeSelect(5)}</label><button class="primary" data-apply-reset>리셋하고 다시 계산</button></div>
+    <p class="hint">참고: 지금 자동 계산 기준 ${year-1}년 말 잔액은 <b>${money(suggested)}</b>입니다. ${suggested?'<button class="linkbtn" data-fill-reset>이 금액 넣기</button>':""}</p></div>`;
+}
+function resetPlanText(y){
+  const amount=poolSchedule(y)[y]||0;
+  return `${y}년 감가상각비 ${money(amount)} (1~12월 매월 약 ${money(Math.floor(amount/12))}) · ${y}년 말 잔액 ${money(numeric(data.depResets[y]?.book)-amount)}`;
 }
 function assetPanel(){
   const saved=assetList(year,month);
@@ -499,6 +576,7 @@ function assetPanel(){
       <p class="hint asset-plan" aria-live="polite">${assetPlan(asset)}</p>
     </div>`).join("")}
     <div class="asset-summary" id="assetSummary" aria-live="polite">${assetSummary()}</div>
+    <div id="resetArea">${resetBox()}</div>
     ${carrySection()}
   </section>`;
 }
@@ -636,7 +714,7 @@ function render(){
 // Read-only member view: every field and every editing button is disabled.
 function lockView(){
   view.querySelectorAll("input,select,textarea").forEach(el=>{el.disabled=true;});
-  view.querySelectorAll("[data-add-entry],[data-rec],[data-delete-row],[data-add-asset],[data-remove-asset],[data-add-carry],[data-remove-carry],[data-copy-payroll],[data-clear-payroll],[data-add-item],[data-remove-item]").forEach(el=>{el.disabled=true;});
+  view.querySelectorAll("[data-add-entry],[data-rec],[data-delete-row],[data-add-asset],[data-remove-asset],[data-add-carry],[data-remove-carry],[data-apply-reset],[data-cancel-reset],[data-fill-reset],[data-copy-payroll],[data-clear-payroll],[data-add-item],[data-remove-item]").forEach(el=>{el.disabled=true;});
 }
 // ---------- 관리자 화면 ----------
 const when=value=>value?new Date(value).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",year:"2-digit",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
@@ -928,6 +1006,26 @@ document.addEventListener("click",event=>{
   if(button.dataset.costDetail) showCostDetails(+button.dataset.costDetail);
   if(button.hasAttribute("data-copy-payroll")) copyPreviousPayroll();
   if(button.hasAttribute("data-clear-payroll")) clearPayroll();
+  if(button.hasAttribute("data-fill-reset")){
+    const box=view.querySelector("#resetBook");
+    if(box){ box.value=fmt(String(bookAtStart(year))); box.focus(); }
+  }
+  if(button.hasAttribute("data-apply-reset")){
+    const box=view.querySelector("#resetBook");
+    const book=digits(box?.value||"");
+    if(book===""){ box.setCustomValidity(`${year-1}년 말 감가상각 잔액을 입력하세요.`); box.reportValidity(); return; }
+    const life=view.querySelector('#resetArea [data-reset-field="life"]')?.value||"5";
+    if(!confirm(`${year}년 이전에 산 자산의 자동 감가상각을 끄고,\n${year-1}년 말 잔액 ${money(numeric(book))}으로 ${year}년 1월부터 다시 계산합니다.\n\n계속할까요?`)) return;
+    data.depResets[year]={book,life};
+    save();
+    render();
+  }
+  if(button.hasAttribute("data-cancel-reset")){
+    if(!confirm(`${year}년 1월 리셋을 취소하고 자산별 자동 감가상각으로 되돌릴까요?`)) return;
+    delete data.depResets[year];
+    save();
+    render();
+  }
   if(button.hasAttribute("data-add-carry")){
     data.carryAssets.push(newCarry());
     save();
@@ -1013,6 +1111,22 @@ view.addEventListener("input",event=>{
     }
     save();
     refreshEntryTotals();
+  }
+  if(input.id==="resetBook"){
+    input.setCustomValidity("");
+    input.value=fmt(digits(input.value));
+    return;
+  }
+  if(input.dataset.resetField && data.depResets[year]){
+    const f=input.dataset.resetField;
+    data.depResets[year][f]=f==="book"?digits(input.value):input.value;
+    if(f==="book") input.value=fmt(data.depResets[year].book);
+    if(String(data.depResets[year].book)===""){ data.depResets[year].book="0"; }
+    document.querySelector("#resetPlan").textContent=resetPlanText(year);
+    save();
+    refreshEntryTotals();
+    document.querySelector("#assetSummary").innerHTML=assetSummary();
+    return;
   }
   if(input.dataset.carryField){
     const row=input.closest(".carryrow");
