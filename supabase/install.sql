@@ -18,6 +18,47 @@ grant select, insert, update on table public.ledgers to authenticated;
 
 alter table public.ledgers enable row level security;
 
+-- ========== 1-2. 한 기기만 로그인 ==========
+-- 로그인할 때 그 기기의 세션을 "현재 기기"로 등록합니다. 다른 기기의 세션은 가계부를 읽고 쓸 수 없습니다.
+create table if not exists public.active_sessions (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  session_id text not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.active_sessions enable row level security;
+revoke all on table public.active_sessions from anon, authenticated;
+
+-- 지금 요청을 보낸 세션이 마지막으로 로그인한 기기인지 (아직 등록 전이면 허용)
+create or replace function public.is_current_session()
+returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce(
+    (select s.session_id = coalesce(auth.jwt() ->> 'session_id', '')
+     from public.active_sessions s where s.user_id = auth.uid()),
+    true)
+$$;
+revoke execute on function public.is_current_session() from public, anon;
+grant execute on function public.is_current_session() to authenticated;
+
+-- 로그인 직후 호출: 이 기기를 현재 기기로 등록
+create or replace function public.claim_session()
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  sid text := auth.jwt() ->> 'session_id';
+begin
+  if auth.uid() is null or sid is null then
+    raise exception '로그인이 필요합니다';
+  end if;
+  insert into public.active_sessions (user_id, session_id, updated_at) values (auth.uid(), sid, now())
+  on conflict (user_id) do update set session_id = excluded.session_id, updated_at = now();
+end;
+$$;
+revoke execute on function public.claim_session() from public, anon;
+grant execute on function public.claim_session() to authenticated;
+
 -- ========== 2. 관리자 ==========
 create table if not exists public.admins (
   email text primary key check (email = lower(email)),
@@ -66,6 +107,9 @@ begin
   if my_role is null or (need = 'master' and my_role <> 'master') then
     raise exception '관리자 권한이 없습니다' using errcode = '42501';
   end if;
+  if not public.is_current_session() then
+    raise exception '다른 기기에서 로그인되어 이 기기의 권한이 끝났습니다' using errcode = '42501';
+  end if;
   select lower(u.email) into my_email from auth.users u where u.id = auth.uid();
   return my_email;
 end;
@@ -111,18 +155,18 @@ grant execute on function public.is_approved() to authenticated;
 drop policy if exists "본인 가계부 읽기" on public.ledgers;
 create policy "본인 가계부 읽기" on public.ledgers
   for select to authenticated
-  using ((select auth.uid()) = user_id and (select public.is_approved()));
+  using ((select auth.uid()) = user_id and (select public.is_approved()) and (select public.is_current_session()));
 
 drop policy if exists "본인 가계부 만들기" on public.ledgers;
 create policy "본인 가계부 만들기" on public.ledgers
   for insert to authenticated
-  with check ((select auth.uid()) = user_id and (select public.is_approved()));
+  with check ((select auth.uid()) = user_id and (select public.is_approved()) and (select public.is_current_session()));
 
 drop policy if exists "본인 가계부 수정" on public.ledgers;
 create policy "본인 가계부 수정" on public.ledgers
   for update to authenticated
-  using ((select auth.uid()) = user_id and (select public.is_approved()))
-  with check ((select auth.uid()) = user_id and (select public.is_approved()));
+  using ((select auth.uid()) = user_id and (select public.is_approved()) and (select public.is_current_session()))
+  with check ((select auth.uid()) = user_id and (select public.is_approved()) and (select public.is_current_session()));
 
 -- 4. 회원이 사업장 정보 제출 (처음 제출 또는 반려 후 다시 제출)
 drop function if exists public.submit_profile(text, text, text);

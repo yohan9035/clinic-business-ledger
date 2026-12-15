@@ -71,6 +71,7 @@ async function flush(){
     // 권한·로그인 문제는 다시 시도해도 안 되므로 멈추고 알려 준다.
     const detail = `${error.code||""} ${error.message||""}`;
     if(/42501|row-level security|foreign key|PGRST301|JWT|권한/i.test(detail)){
+      if(!(await stillCurrentSession())){ forceLogout("다른 기기에서 로그인되어 이 기기에서는 로그아웃되었습니다. 이 기기에서 입력한 마지막 내용은 저장되지 않았을 수 있습니다."); return; }
       setStatus("저장할 수 없음 · 다시 로그인해 주세요");
       if(!saveBlockedNotified){
         saveBlockedNotified = true;
@@ -1206,6 +1207,7 @@ authForm.addEventListener("submit",async event=>{
   event.preventDefault();
   signedOutNotice = "";
   signedOutError = "";
+  signedOutWarning = "";
   if(!db) return showAuthMessage("서버 연결 설정이 아직 끝나지 않았습니다.");
   const email = authEmail.value.trim();
   const password = authPassword.value;
@@ -1219,6 +1221,7 @@ authForm.addEventListener("submit",async event=>{
   try {
     if(authMode === "login" || authMode === "admin"){
       try { sessionStorage.setItem(adminFlag, authMode === "admin" ? "1" : ""); } catch {}
+      claimPending = true;
       const {error} = await db.auth.signInWithPassword({email,password});
       if(error) throw error;
       showAuthMessage("");
@@ -1238,6 +1241,7 @@ authForm.addEventListener("submit",async event=>{
       const {data:result,error} = await db.auth.updateUser({password});
       if(error) throw error;
       recovering = false;
+      claimPending = true;
       history.replaceState(null,"",pageAddress);
       authPassword.value = "";
       await enterApp(result.user);
@@ -1248,11 +1252,68 @@ authForm.addEventListener("submit",async event=>{
     authSubmit.disabled = false;
   }
 });
+// ---------- 한 기기만 로그인 · 자동 로그아웃 ----------
+// 로그인 폼이나 메일 링크로 막 들어온 경우에만 이 기기를 "현재 기기"로 등록한다.
+let claimPending = /access_token=|[?&]code=/.test(location.hash + location.search);
+async function claimSession(){
+  try {
+    const {error} = await db.rpc("claim_session");
+    if(error) return;
+    await db.auth.signOut({scope:"others"});   // 다른 기기의 로그인 유지 토큰을 끊는다
+  } catch {}
+}
+async function stillCurrentSession(){
+  try {
+    const {data:current,error} = await db.rpc("is_current_session");
+    return error ? true : current !== false;    // 확인할 수 없으면 막지 않는다
+  } catch { return true; }
+}
+let signedOutWarning = "";
+async function forceLogout(message){
+  if(!user) return;
+  clearTimeout(saveTimer);
+  dirty = false;
+  signedOutNotice = "";
+  signedOutError = "";
+  signedOutWarning = message;
+  try { document.querySelector("#pwDialog").close(); } catch {}
+  await db.auth.signOut({scope:"local"});      // 이 기기만 로그아웃 (새로 로그인한 기기는 유지)
+  leaveApp();
+}
+async function checkSession(){
+  if(!user || !db) return;
+  if(!(await stillCurrentSession())) forceLogout("다른 기기에서 로그인되어 이 기기에서는 로그아웃되었습니다.");
+}
+const IDLE_LIMIT = 30*60*1000;
+let lastActivity = Date.now();
+["pointerdown","keydown","wheel","touchstart","scroll","mousemove"].forEach(name=>
+  window.addEventListener(name,()=>{ lastActivity = Date.now(); },{passive:true,capture:true}));
+async function checkIdle(){
+  if(!user || Date.now()-lastActivity < IDLE_LIMIT) return;
+  if(dirty || saving){
+    while(saving) await new Promise(r=>setTimeout(r,100));
+    await flush();
+  }
+  forceLogout("30분 동안 사용하지 않아 자동으로 로그아웃되었습니다. 다시 로그인해 주세요.");
+}
+setInterval(()=>{ checkIdle(); checkSession(); },30000);
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ checkIdle(); checkSession(); } });
+window.addEventListener("focus",()=>{ checkIdle(); checkSession(); });
+async function startSession(){
+  lastActivity = Date.now();
+  if(claimPending){ claimPending = false; await claimSession(); return true; }
+  if(!(await stillCurrentSession())){
+    await forceLogout("다른 기기에서 로그인되어 이 기기에서는 로그아웃되었습니다.");
+    return false;
+  }
+  return true;
+}
 function wantsAdmin(){
   try { return sessionStorage.getItem(adminFlag) === "1"; } catch { return false; }
 }
 async function enterAdmin(account){
   user = account;
+  if(!(await startSession())) return;
   showAuthMessage("관리자 권한을 확인하는 중…", true);
   let role = null;
   try { role = await adminCall("admin_role"); } catch { role = null; }
@@ -1399,6 +1460,7 @@ async function enterApp(account){
   if(user?.id === account.id) return;
   if(wantsAdmin()) return enterAdmin(account);
   user = account;
+  if(!(await startSession())) return;
   showAuthMessage("회원 정보를 확인하는 중…", true);
   const {data:profile,error:profileError} = await db.from("profiles")
     .select("clinic_name,owner_name,business_number,phone,status,reject_reason,submitted_at")
@@ -1467,6 +1529,7 @@ function leaveApp(){
   document.body.classList.add("signed-out");
   setAuthMode(signedOutError ? "admin" : "login");
   if(signedOutError) showAuthMessage(signedOutError);
+  else if(signedOutWarning) showAuthMessage(signedOutWarning);
   else if(signedOutNotice) showAuthMessage(signedOutNotice, true);
 }
 document.querySelector("#logout").addEventListener("click",async()=>{
@@ -1508,6 +1571,46 @@ async function withdrawAccount(){
   await db.auth.signOut({scope:"local"});
   leaveApp();
 }
+// ---------- 비밀번호 변경 ----------
+const pwDialog = document.querySelector("#pwDialog");
+const pwMessage = (text,ok=false)=>{ const box=document.querySelector("#pwMessage"); box.textContent=text; box.classList.toggle("ok",ok); };
+document.querySelector("#changePassword").addEventListener("click",()=>{
+  document.querySelector("#pwForm").reset();
+  pwMessage("");
+  pwDialog.showModal();
+  document.querySelector("#pwCurrent").focus();
+});
+document.querySelector("#pwCancel").addEventListener("click",()=>pwDialog.close());
+document.querySelector("#pwForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const current=document.querySelector("#pwCurrent").value;
+  const next=document.querySelector("#pwNew").value;
+  const again=document.querySelector("#pwConfirm").value;
+  if(!current) return pwMessage("현재 비밀번호를 입력해 주세요.");
+  if(next.length<8 || !(/[A-Za-z]/.test(next) && /\d/.test(next))) return pwMessage("새 비밀번호는 영문과 숫자를 섞어 8자 이상이어야 합니다.");
+  if(next!==again) return pwMessage("새 비밀번호와 확인이 서로 다릅니다.");
+  if(next===current) return pwMessage("현재 비밀번호와 다른 비밀번호를 입력해 주세요.");
+  const button=document.querySelector("#pwSubmit");
+  button.disabled=true;
+  pwMessage("확인하는 중…",true);
+  try {
+    // 현재 비밀번호 확인 (다시 로그인) 후 이 기기를 현재 기기로 다시 등록
+    const {error:signError}=await db.auth.signInWithPassword({email:user.email,password:current});
+    if(signError) throw new Error(/invalid login/i.test(signError.message)?"현재 비밀번호가 맞지 않습니다.":signError.message);
+    await claimSession();
+    const {error}=await db.auth.updateUser({password:next});
+    if(error) throw error;
+    pwMessage("비밀번호를 바꿨습니다. 다음 로그인부터 새 비밀번호를 사용하세요.",true);
+    setTimeout(()=>pwDialog.close(),1800);
+  } catch(error){
+    const text=String(error?.message||error);
+    pwMessage(/different|same/i.test(text)?"현재 비밀번호와 다른 비밀번호를 입력해 주세요."
+      :/reauth|nonce/i.test(text)?"보안을 위해 다시 로그인한 뒤 바꿔 주세요."
+      :/^[가-힣]/.test(text)?text:koreanError(error));
+  } finally {
+    button.disabled=false;
+  }
+});
 if(!db){
   setAuthMode("login","서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.");
   authSubmit.disabled = true;
