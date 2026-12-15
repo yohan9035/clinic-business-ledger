@@ -295,7 +295,11 @@ function taxAmount(base){
   return Math.floor(tax/100);
 }
 const labels={overview:"연간 현황",entry:"월별 입력",tax:"소득세 예측"};
-for(let y=currentYear+5;y>=currentYear-10;y--){
+// 귀속연도: 2026년부터 10년 (해가 지나 2035년을 넘기면 올해까지 늘어남)
+const firstYear=2026;
+const lastYear=Math.max(firstYear+9,currentYear);
+if(year<firstYear) year=firstYear;
+for(let y=firstYear;y<=lastYear;y++){
   yearSelect.add(new Option(y+"년",y,y===year,y===year));
 }
 yearSelect.onchange=()=>{year=+yearSelect.value;render();};
