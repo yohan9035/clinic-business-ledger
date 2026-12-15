@@ -585,6 +585,7 @@ function setAuthMode(mode, message = ""){
   document.querySelector("#authHint").textContent = m.hint;
   document.querySelector("#emailField").hidden = !m.email;
   document.querySelector("#passwordField").hidden = !m.password;
+  document.querySelector("#consentField").hidden = mode !== "signup";
   authPassword.autocomplete = mode === "login" ? "current-password" : "new-password";
   authSubmit.textContent = m.button;
   toggleMode.textContent = m.toggle;
@@ -617,6 +618,7 @@ authForm.addEventListener("submit",async event=>{
   const m = authModes[authMode];
   if(m.email && !/^\S+@\S+\.\S+$/.test(email)) return showAuthMessage("이메일 주소를 확인해 주세요.");
   if(m.password && password.length < 8) return showAuthMessage("비밀번호는 8자 이상이어야 합니다.");
+  if(authMode === "signup" && !document.querySelector("#authConsent").checked) return showAuthMessage("이용약관과 개인정보 처리방침에 동의해 주세요.");
   authSubmit.disabled = true;
   showAuthMessage("처리 중…", true);
   try {
