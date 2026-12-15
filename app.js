@@ -15,7 +15,8 @@ function normalize(raw){
   return {
     entries: isObject(source.entries) ? source.entries : {},
     rules: Array.isArray(source.rules) ? source.rules.filter(isObject) : [],
-    tax: isObject(source.tax) ? source.tax : {}
+    tax: isObject(source.tax) ? source.tax : {},
+    carryAssets: Array.isArray(source.carryAssets) ? source.carryAssets.filter(isObject) : []
   };
 }
 let data = normalize(null);
@@ -25,7 +26,7 @@ try {
   const saved = localStorage.getItem(storageKey);
   if (saved) localData = normalize(JSON.parse(saved));
 } catch { localData = null; }
-const hasContent = d => Boolean(d && (Object.keys(d.entries).length || d.rules.length || Object.keys(d.tax).length));
+const hasContent = d => Boolean(d && (Object.keys(d.entries).length || d.rules.length || Object.keys(d.tax).length || d.carryAssets?.length));
 let year = currentYear;
 let month = currentMonth;
 let tab = "entry";
@@ -257,6 +258,42 @@ function monthlyShare(entry,m){
   const base=Math.floor(entry.amount/count);
   return m===12 ? entry.amount-base*(count-1) : base;
 }
+// 기존 자산 이월: 2025년 이전에 취득해 2026년에도 상각이 남은 자산
+const CARRY_YEAR = 2026;
+const newCarry = () => ({name:"",acquired:"",cost:"",book:"",life:"5"});
+function parseYm(value){
+  const match=/^(\d{4})-(\d{1,2})$/.exec(String(value||""));
+  if(!match) return null;
+  const y=+match[1], m=+match[2];
+  return m>=1 && m<=12 ? {y,m} : null;
+}
+// 2025년 말 미상각잔액: 직접 입력값, 없으면 취득 연월부터 정률법 월할로 계산
+function carryBook(asset){
+  const cost=numeric(asset.cost);
+  if(String(asset.book??"")!=="") return {value:Math.min(numeric(asset.book),cost||Infinity),auto:false};
+  const ym=parseYm(asset.acquired);
+  if(!cost || !ym || ym.y>=CARRY_YEAR) return null;
+  const used=depreciationSchedule({amount:cost,life:asset.life},ym.y,ym.m).filter(row=>row.year<CARRY_YEAR).reduce((t,row)=>t+row.amount,0);
+  return {value:cost-used,auto:true};
+}
+function carrySchedule(asset){
+  const cost=numeric(asset.cost);
+  const ym=parseYm(asset.acquired);
+  const book0=carryBook(asset);
+  if(!cost || !book0 || book0.value<=0 || (ym && ym.y>=CARRY_YEAR)) return [];
+  const life=assetRates[asset.life]?+asset.life:5;
+  const rate=assetRates[life];
+  const memo=Math.min(Math.floor(cost*0.05),1000);
+  const schedule=[];
+  let book=book0.value;
+  for(let y=CARRY_YEAR; book>memo && schedule.length<30; y++){
+    let amount=Math.floor(book*rate);
+    if(book-amount<=cost*0.05) amount=book-memo;
+    schedule.push({year:y,start:1,amount});
+    book-=amount;
+  }
+  return schedule;
+}
 function allAssets(){
   const found=[];
   for(const [k,values] of Object.entries(data.entries)){
@@ -276,6 +313,12 @@ function depreciationFor(y,m){
     const amount=monthlyShare(entry,m);
     if(amount) items.push({name:`${asset.name.trim()||"자산 "+(index+1)} (${py}년 ${pm}월 구입)`,amount});
   }
+  data.carryAssets.forEach((asset,index)=>{
+    const entry=carrySchedule(asset).find(row=>row.year===y);
+    const amount=monthlyShare(entry,m);
+    const ym=parseYm(asset.acquired);
+    if(amount) items.push({name:`${String(asset.name||"").trim()||"기존 자산 "+(index+1)} (기존 자산${ym?`, ${ym.y}년 ${ym.m}월 취득`:""})`,amount});
+  });
   return items;
 }
 function baseSummary(y,m){
@@ -358,35 +401,8 @@ function overview(){
   const {rows}=yearLedger(year);
   const total=annual(rows);
   return heading(year+"년 연간 현황","월별 매출과 비용으로 병·의원의 손익을 확인하세요.",'<button class="primary" data-tab="entry">월별 입력</button>')+
-    metrics(total)+chart(rows)+`<section class="panel"><div class="panelhead"><div><h2>월별 손익 내역</h2><p class="hint">입력 금액과 해당 월의 정기결제·직원 인건비·감가상각비를 합산합니다. 감가상각 자산을 산 달에는 카드·이체에 들어 있는 구입금액을 뺍니다.</p><p class="hint">삭제를 누르면 그 달 입력이 모두 지워지고, 그 달 이후의 정기결제도 모두 해제됩니다. 필요한 정기결제는 다시 시작해 주세요.</p></div><button class="soft" data-tab="tax">소득세 예측</button></div>
-    <div class="scroll"><table><thead><tr><th scope="col">월</th><th scope="col">매출</th><th scope="col">비용</th><th scope="col">소득</th><th scope="col">소득률</th><th scope="col">비용 내역 · 삭제</th></tr></thead><tbody>${rows.map((row,i)=>`<tr><td><button class="linkbtn" data-month="${i+1}">${i+1}월</button></td>${summaryCells(row)}<td><div class="rowbtns"><button class="soft" data-cost-detail="${i+1}" aria-label="${i+1}월 비용 상세보기">상세보기</button><button class="soft delete-row" data-delete-month="${i+1}" aria-label="${i+1}월 전체 삭제" ${monthHasData(year,i+1)?"":"disabled"}>삭제</button></div></td></tr>`).join("")}</tbody><tfoot><tr><td>연간 합계</td>${summaryCells(total)}<td></td></tr></tfoot></table></div></section><dialog id="costDetails" class="cost-details" aria-labelledby="costDetailsTitle"></dialog>`;
-}
-// 월 전체 삭제: 그 달 입력을 모두 지우고, 그 달 이후의 정기결제를 해제한다.
-function monthHasData(y,m){
-  const values=data.entries[key(y,m)];
-  const time=stamp(y,m);
-  const filled=values && Object.keys(values).some(k=>k!=="counts");
-  const scheduled=data.rules.some(rule=>rule.start<=time && (rule.end===null || rule.end>=time));
-  return Boolean(filled || scheduled);
-}
-function deleteMonth(m){
-  const time=stamp(year,m);
-  const affected=data.rules.filter(rule=>rule.end===null || rule.end>=time);
-  const assets=assetList(year,m).filter(a=>numeric(a?.amount)>0).length;
-  const lines=[`${year}년 ${m}월에 입력한 매출, 카드·계좌이체 비용, 인건비, 감가상각 자산을 모두 삭제합니다.`];
-  if(affected.length) lines.push(`${m}월 이후의 정기결제 ${affected.length}건도 모두 해제됩니다. ${m}월 이전 달에는 그대로 남습니다.`);
-  if(assets) lines.push(`이 달에 등록한 감가상각 자산 ${assets}건도 삭제되어, 이후 달의 감가상각비도 함께 사라집니다.`);
-  lines.push("삭제한 내용은 되돌릴 수 없습니다. 계속할까요?");
-  if(!confirm(lines.join("\n\n"))) return;
-  delete data.entries[key(year,m)];
-  data.rules=data.rules.flatMap(rule=>{
-    if(rule.end!==null && rule.end<time) return [rule];      // 이미 끝난 정기결제는 그대로
-    if(rule.start>=time) return [];                           // 이 달 이후 시작한 것은 삭제
-    return [{...rule,end:time-1}];                            // 이전부터 이어지던 것은 전달까지만
-  });
-  save();
-  render();
-  if(affected.length) alert(`${m}월 이후의 정기결제가 모두 해제되었습니다.\n계속 필요한 정기결제는 해당 월의 '월별 입력 → 계좌이체 비용'에서 항목과 금액을 넣고 '정기결제 시작'을 다시 눌러 주세요.`);
+    metrics(total)+chart(rows)+`<section class="panel"><div class="panelhead"><div><h2>월별 손익 내역</h2><p class="hint">입력 금액과 해당 월의 정기결제·직원 인건비·감가상각비를 합산합니다. 감가상각 자산을 산 달에는 카드·이체에 들어 있는 구입금액을 뺍니다.</p></div><button class="soft" data-tab="tax">소득세 예측</button></div>
+    <div class="scroll"><table><thead><tr><th scope="col">월</th><th scope="col">매출</th><th scope="col">비용</th><th scope="col">소득</th><th scope="col">소득률</th><th scope="col">비용 내역</th></tr></thead><tbody>${rows.map((row,i)=>`<tr><td><button class="linkbtn" data-month="${i+1}">${i+1}월</button></td>${summaryCells(row)}<td><button class="soft" data-cost-detail="${i+1}" aria-label="${i+1}월 비용 상세보기">상세보기</button></td></tr>`).join("")}</tbody><tfoot><tr><td>연간 합계</td>${summaryCells(total)}<td></td></tr></tfoot></table></div></section><dialog id="costDetails" class="cost-details" aria-labelledby="costDetailsTitle"></dialog>`;
 }
 function costDetailContent(y,m,row){
   const body=row.costItems.length
@@ -434,6 +450,36 @@ function assetSummary(){
     ? `<strong>${month}월 감가상각비 반영 ${money(total)}</strong><ul>${items.map(item=>`<li>${safe(item.name)} <span>${money(item.amount)}</span></li>`).join("")}</ul>`
     : `<span>${month}월에 반영되는 감가상각비가 없습니다.</span>`;
 }
+function carryPlan(asset){
+  const cost=numeric(asset.cost);
+  if(!cost) return "";
+  const ym=parseYm(asset.acquired);
+  if(ym && ym.y>=CARRY_YEAR) return "⚠️ 2026년 이후 구입한 자산은 구입한 달의 '감가상각 자산 구입비용'에 입력하세요.";
+  const book=carryBook(asset);
+  if(!book) return "취득 연월을 넣거나 2025년 말 미상각잔액을 입력하세요.";
+  const schedule=carrySchedule(asset);
+  if(!schedule.length) return `2025년 말 잔액 ${money(book.value)} · 이미 상각이 끝난 자산입니다.`;
+  const thisYear=schedule.find(row=>row.year===year);
+  return `2025년 말 잔액 ${money(book.value)}${book.auto?" (취득 연월로 자동 계산)":""} · ${year}년 감가상각비 ${money(thisYear?.amount??0)}${thisYear?` (매월 약 ${money(Math.floor(thisYear.amount/12))})`:""} · ${schedule[schedule.length-1].year}년까지 상각`;
+}
+function carrySection(){
+  const list=data.carryAssets;
+  return `<details class="carry" ${list.length?"open":""}>
+    <summary>기존 자산 이월 등록 <span>(2025년 이전 취득, ${list.length}건)</span></summary>
+    <p class="hint">2025년 이전에 사서 2026년에도 감가상각이 남아 있는 장비·비품을 등록하세요. 한 번만 등록하면 2026년 1월부터 다 상각될 때까지 매달 비용에 자동으로 반영됩니다. 이미 산 자산이므로 카드·계좌이체 비용에서 빼지 않습니다.</p>
+    <p class="hint"><b>2025년 말 미상각잔액</b>(장부가액)을 알면 입력하세요. 모르면 비워 두세요. 취득 연월과 취득가액으로 정률법 월할 계산을 해서 자동으로 구합니다. 전년도 감가상각명세서의 기말 잔액을 넣는 것이 가장 정확합니다.</p>
+    ${list.map((asset,i)=>`<div class="carryrow" data-carry="${i}">
+      <input aria-label="기존 자산 ${i+1} 이름" placeholder="자산명 (예: 초음파 장비)" maxlength="80" value="${safe(asset.name??"")}" data-carry-field="name">
+      <label><span>취득 연월</span><input type="month" max="2025-12" aria-label="기존 자산 ${i+1} 취득 연월" value="${safe(asset.acquired??"")}" data-carry-field="acquired"></label>
+      <label><span>취득가액</span><input inputmode="numeric" placeholder="0원" aria-label="기존 자산 ${i+1} 취득가액" value="${fmt(asset.cost??"")}" data-carry-field="cost"></label>
+      <label><span>2025년 말 미상각잔액 (선택)</span><input inputmode="numeric" placeholder="모르면 비워 두세요" aria-label="기존 자산 ${i+1} 2025년 말 미상각잔액" value="${fmt(asset.book??"")}" data-carry-field="book"></label>
+      <label><span>내용연수</span><select aria-label="기존 자산 ${i+1} 내용연수" data-carry-field="life">${[4,5,6].map(n=>`<option value="${n}" ${String(asset.life??5)===String(n)?"selected":""}>${n}년</option>`).join("")}</select></label>
+      <button class="soft delete-row" data-remove-carry="${i}" aria-label="기존 자산 ${i+1} 삭제">삭제</button>
+      <p class="hint asset-plan" aria-live="polite">${carryPlan(asset)}</p>
+    </div>`).join("")}
+    <button class="soft" data-add-carry>+ 기존 자산 추가</button>
+  </details>`;
+}
 function assetPanel(){
   const saved=assetList(year,month);
   const shown=saved.length?saved:[newAsset()];
@@ -453,6 +499,7 @@ function assetPanel(){
       <p class="hint asset-plan" aria-live="polite">${assetPlan(asset)}</p>
     </div>`).join("")}
     <div class="asset-summary" id="assetSummary" aria-live="polite">${assetSummary()}</div>
+    ${carrySection()}
   </section>`;
 }
 function entry(){
@@ -589,7 +636,7 @@ function render(){
 // Read-only member view: every field and every editing button is disabled.
 function lockView(){
   view.querySelectorAll("input,select,textarea").forEach(el=>{el.disabled=true;});
-  view.querySelectorAll("[data-add-entry],[data-rec],[data-delete-row],[data-add-asset],[data-remove-asset],[data-copy-payroll],[data-clear-payroll],[data-delete-month],[data-add-item],[data-remove-item]").forEach(el=>{el.disabled=true;});
+  view.querySelectorAll("[data-add-entry],[data-rec],[data-delete-row],[data-add-asset],[data-remove-asset],[data-add-carry],[data-remove-carry],[data-copy-payroll],[data-clear-payroll],[data-add-item],[data-remove-item]").forEach(el=>{el.disabled=true;});
 }
 // ---------- 관리자 화면 ----------
 const when=value=>value?new Date(value).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",year:"2-digit",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
@@ -881,7 +928,20 @@ document.addEventListener("click",event=>{
   if(button.dataset.costDetail) showCostDetails(+button.dataset.costDetail);
   if(button.hasAttribute("data-copy-payroll")) copyPreviousPayroll();
   if(button.hasAttribute("data-clear-payroll")) clearPayroll();
-  if(button.dataset.deleteMonth) deleteMonth(+button.dataset.deleteMonth);
+  if(button.hasAttribute("data-add-carry")){
+    data.carryAssets.push(newCarry());
+    save();
+    render();
+    view.querySelector(`[data-carry="${data.carryAssets.length-1}"] input`)?.focus();
+  }
+  if(button.dataset.removeCarry!=null){
+    const i=+button.dataset.removeCarry;
+    const asset=data.carryAssets[i];
+    if(asset && (asset.name||asset.cost) && !confirm(`기존 자산 '${asset.name||"이름 없음"}'을(를) 삭제할까요? 모든 연도의 감가상각비에서 빠집니다.`)) return;
+    data.carryAssets.splice(i,1);
+    save();
+    render();
+  }
   if(button.dataset.month){month=+button.dataset.month;tab="entry";render();window.scrollTo(0,0);}
   if(button.dataset.rec!=null) toggleRecurring(+button.dataset.rec);
   if(button.dataset.deleteRow) clearEntryRow(button.dataset.deleteRow,+button.dataset.slotIndex);
@@ -953,6 +1013,20 @@ view.addEventListener("input",event=>{
     }
     save();
     refreshEntryTotals();
+  }
+  if(input.dataset.carryField){
+    const row=input.closest(".carryrow");
+    const asset=data.carryAssets[+row.dataset.carry];
+    if(!asset) return;
+    const fieldName=input.dataset.carryField;
+    const isMoney=fieldName==="cost"||fieldName==="book";
+    asset[fieldName]=isMoney?digits(input.value):input.value;
+    if(isMoney) input.value=fmt(asset[fieldName]);
+    row.querySelector(".asset-plan").textContent=carryPlan(asset);
+    save();
+    refreshEntryTotals();
+    document.querySelector("#assetSummary").innerHTML=assetSummary();
+    return;
   }
   if(input.dataset.assetField){
     const row=input.closest(".assetrow");
