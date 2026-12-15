@@ -1,0 +1,416 @@
+-- 택스차트 데이터베이스 전체 설치 파일 (최종본)
+-- Supabase 대시보드 → SQL Editor 에 통째로 붙여넣고 Run 을 누르세요.
+-- 처음 설치할 때도, 나중에 다시 실행해도 안전합니다. (이미 있는 표와 데이터는 그대로 두고, 규칙과 함수만 최신으로 맞춥니다)
+-- 마스터 이메일을 바꾸려면 아래 '마스터 지정' 줄의 이메일을 고치세요.
+
+-- ========== 1. 회원 가계부 ==========
+create table if not exists public.ledgers (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now(),
+  -- 한 사람의 데이터가 비정상적으로 커지는 것을 막습니다 (약 1MB).
+  constraint ledgers_data_size check (pg_column_size(data) < 1000000)
+);
+
+-- 로그인한 사용자에게 표 사용 권한을 줍니다. (어느 줄을 볼 수 있는지는 아래 RLS가 정합니다)
+grant usage on schema public to authenticated;
+grant select, insert, update on table public.ledgers to authenticated;
+
+alter table public.ledgers enable row level security;
+
+-- ========== 2. 관리자 ==========
+create table if not exists public.admins (
+  email text primary key check (email = lower(email)),
+  role text not null check (role in ('master','viewer')),
+  invited_by text,
+  created_at timestamptz not null default now()
+);
+alter table public.admins enable row level security;
+revoke all on table public.admins from anon, authenticated;
+
+-- 2. 관리자 활동 기록 (열람·편집·탈퇴·초대·해제)
+create table if not exists public.admin_logs (
+  id bigint generated always as identity primary key,
+  admin_email text not null,
+  action text not null,
+  target_email text,
+  at timestamptz not null default now()
+);
+alter table public.admin_logs enable row level security;
+revoke all on table public.admin_logs from anon, authenticated;
+
+-- 3. 마스터 지정
+insert into public.admins (email, role) values ('ssuk9035@gmail.com', 'master')
+on conflict (email) do update set role = 'master';
+
+-- 4. 내 관리자 권한 확인 (메일 인증을 마친 계정만)
+create or replace function public.admin_role()
+returns text
+language sql stable security definer set search_path = ''
+as $$
+  select a.role
+  from public.admins a
+  join auth.users u on lower(u.email) = a.email
+  where u.id = auth.uid() and u.email_confirmed_at is not null
+$$;
+
+-- 내부용: 권한이 모자라면 중단하고, 통과하면 관리자 이메일을 돌려줌
+create or replace function public.admin_require(need text)
+returns text
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  my_role text := public.admin_role();
+  my_email text;
+begin
+  if my_role is null or (need = 'master' and my_role <> 'master') then
+    raise exception '관리자 권한이 없습니다' using errcode = '42501';
+  end if;
+  select lower(u.email) into my_email from auth.users u where u.id = auth.uid();
+  return my_email;
+end;
+$$;
+
+-- ========== 3. 가입 승인 ==========
+create table if not exists public.profiles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  clinic_name text not null check (char_length(clinic_name) between 1 and 100),
+  owner_name text not null check (char_length(owner_name) between 1 and 50),
+  business_number text not null check (business_number ~ '^[0-9]{3}-[0-9]{2}-[0-9]{5}$'),
+  phone text not null check (phone ~ '^0[0-9]{1,2}-[0-9]{3,4}-[0-9]{4}$'),
+  status text not null default 'pending' check (status in ('pending','approved','rejected')),
+  reject_reason text,
+  submitted_at timestamptz not null default now(),
+  reviewed_at timestamptz,
+  reviewed_by text
+);
+-- 예전 버전에서 만든 표에 전화번호 칸이 없으면 추가
+alter table public.profiles add column if not exists phone text;
+alter table public.profiles enable row level security;
+revoke all on table public.profiles from anon, authenticated;
+grant select on table public.profiles to authenticated;
+drop policy if exists "본인 사업장 정보 읽기" on public.profiles;
+create policy "본인 사업장 정보 읽기" on public.profiles
+  for select to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- 2. 승인 여부 (가계부 보안 규칙에서 사용)
+create or replace function public.is_approved()
+returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select exists (
+    select 1 from public.profiles p
+    where p.user_id = auth.uid() and p.status = 'approved'
+  )
+$$;
+revoke execute on function public.is_approved() from public, anon;
+grant execute on function public.is_approved() to authenticated;
+
+-- 3. 가계부 보안 규칙: 본인 + 승인된 회원만
+drop policy if exists "본인 가계부 읽기" on public.ledgers;
+create policy "본인 가계부 읽기" on public.ledgers
+  for select to authenticated
+  using ((select auth.uid()) = user_id and (select public.is_approved()));
+
+drop policy if exists "본인 가계부 만들기" on public.ledgers;
+create policy "본인 가계부 만들기" on public.ledgers
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id and (select public.is_approved()));
+
+drop policy if exists "본인 가계부 수정" on public.ledgers;
+create policy "본인 가계부 수정" on public.ledgers
+  for update to authenticated
+  using ((select auth.uid()) = user_id and (select public.is_approved()))
+  with check ((select auth.uid()) = user_id and (select public.is_approved()));
+
+-- 4. 회원이 사업장 정보 제출 (처음 제출 또는 반려 후 다시 제출)
+drop function if exists public.submit_profile(text, text, text);
+create or replace function public.submit_profile(clinic text, owner text, bizno text, tel text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  digits text := regexp_replace(coalesce(bizno, ''), '[^0-9]', '', 'g');
+  tel_digits text := regexp_replace(coalesce(tel, ''), '[^0-9]', '', 'g');
+  tel_formatted text;
+  current_status text;
+begin
+  if auth.uid() is null then
+    raise exception '로그인이 필요합니다';
+  end if;
+  if char_length(trim(coalesce(clinic, ''))) = 0 or char_length(trim(clinic)) > 100 then
+    raise exception '한의원 이름을 확인해 주세요';
+  end if;
+  if char_length(trim(coalesce(owner, ''))) = 0 or char_length(trim(owner)) > 50 then
+    raise exception '원장 이름을 확인해 주세요';
+  end if;
+  if char_length(digits) <> 10 then
+    raise exception '사업자등록번호는 숫자 10자리입니다';
+  end if;
+  if tel_digits !~ '^0[0-9]{8,10}$' then
+    raise exception '전화번호를 확인해 주세요';
+  end if;
+  if tel_digits like '02%' then
+    tel_formatted := '02-' || substr(tel_digits, 3, char_length(tel_digits) - 6) || '-' || right(tel_digits, 4);
+  else
+    tel_formatted := substr(tel_digits, 1, 3) || '-' || substr(tel_digits, 4, char_length(tel_digits) - 7) || '-' || right(tel_digits, 4);
+  end if;
+  select p.status into current_status from public.profiles p where p.user_id = auth.uid();
+  if current_status = 'approved' then
+    raise exception '이미 승인된 회원입니다';
+  end if;
+  insert into public.profiles (user_id, clinic_name, owner_name, business_number, phone, status, reject_reason, submitted_at, reviewed_at, reviewed_by)
+  values (auth.uid(), trim(clinic), trim(owner),
+          substr(digits, 1, 3) || '-' || substr(digits, 4, 2) || '-' || substr(digits, 6, 5),
+          tel_formatted, 'pending', null, now(), null, null)
+  on conflict (user_id) do update set
+    clinic_name = excluded.clinic_name, owner_name = excluded.owner_name,
+    business_number = excluded.business_number, phone = excluded.phone, status = 'pending',
+    reject_reason = null, submitted_at = now(), reviewed_at = null, reviewed_by = null;
+end;
+$$;
+revoke execute on function public.submit_profile(text, text, text, text) from public, anon;
+grant execute on function public.submit_profile(text, text, text, text) to authenticated;
+
+-- 5. 마스터의 승인·반려 (기록 남김)
+create or replace function public.admin_review(target uuid, decision text, reason text default null)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('master');
+  target_mail text;
+begin
+  if decision not in ('approved', 'rejected') then
+    raise exception '승인 또는 반려만 선택할 수 있습니다';
+  end if;
+  select u.email into target_mail from auth.users u where u.id = target;
+  update public.profiles p set
+    status = decision,
+    reject_reason = case when decision = 'rejected' then nullif(trim(coalesce(reason, '')), '') end,
+    reviewed_at = now(),
+    reviewed_by = me
+  where p.user_id = target;
+  if not found then
+    raise exception '제출된 사업장 정보가 없습니다';
+  end if;
+  insert into public.admin_logs (admin_email, action, target_email)
+  values (me, case when decision = 'approved' then 'approve' else 'reject' end, target_mail);
+end;
+$$;
+revoke execute on function public.admin_review(uuid, text, text) from public, anon;
+grant execute on function public.admin_review(uuid, text, text) to authenticated;
+
+-- 6. 회원 목록에 사업장 정보 추가 (기존 함수를 바꿉니다)
+drop function if exists public.admin_list_members();
+create function public.admin_list_members()
+returns table (user_id uuid, email text, joined_at timestamptz, last_sign_in_at timestamptz,
+               confirmed boolean, saved_at timestamptz, admin_role text,
+               clinic_name text, owner_name text, business_number text, phone text,
+               status text, reject_reason text, submitted_at timestamptz, reviewed_at timestamptz)
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform public.admin_require('viewer');
+  return query
+    select u.id, u.email::text, u.created_at, u.last_sign_in_at,
+           u.email_confirmed_at is not null, l.updated_at, a.role,
+           p.clinic_name, p.owner_name, p.business_number, p.phone,
+           p.status, p.reject_reason, p.submitted_at, p.reviewed_at
+    from auth.users u
+    left join public.ledgers l on l.user_id = u.id
+    left join public.admins a on a.email = lower(u.email)
+    left join public.profiles p on p.user_id = u.id
+    order by (p.status = 'pending') desc nulls last, u.created_at desc;
+end;
+$$;
+revoke execute on function public.admin_list_members() from public, anon;
+grant execute on function public.admin_list_members() to authenticated;
+
+-- ========== 4. 관리자 기능 ==========
+-- 6. 회원 가계부 열람 (마스터·관리자, 기록 남김)
+create or replace function public.admin_get_ledger(target uuid)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('viewer');
+  result jsonb;
+begin
+  select l.data into result from public.ledgers l where l.user_id = target;
+  insert into public.admin_logs (admin_email, action, target_email)
+    select me, 'view', u.email from auth.users u where u.id = target;
+  return coalesce(result, '{}'::jsonb);
+end;
+$$;
+
+-- 7. 회원 가계부 편집 저장 (마스터만, 같은 회원 편집 기록은 10분에 한 번)
+create or replace function public.admin_save_ledger(target uuid, payload jsonb)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('master');
+  target_mail text;
+begin
+  select u.email into target_mail from auth.users u where u.id = target;
+  if target_mail is null then
+    raise exception '회원을 찾을 수 없습니다';
+  end if;
+  insert into public.ledgers (user_id, data, updated_at) values (target, payload, now())
+  on conflict (user_id) do update set data = excluded.data, updated_at = now();
+  if not exists (
+    select 1 from public.admin_logs g
+    where g.admin_email = me and g.action = 'edit' and g.target_email = target_mail
+      and g.at > now() - interval '10 minutes'
+  ) then
+    insert into public.admin_logs (admin_email, action, target_email) values (me, 'edit', target_mail);
+  end if;
+end;
+$$;
+
+-- 8. 회원 탈퇴 처리 (마스터만, 관리자 계정과 본인은 불가)
+create or replace function public.admin_delete_member(target uuid)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('master');
+  target_mail text;
+begin
+  select lower(u.email) into target_mail from auth.users u where u.id = target;
+  if target_mail is null then
+    raise exception '회원을 찾을 수 없습니다';
+  end if;
+  if target = auth.uid() then
+    raise exception '본인 계정은 여기서 탈퇴시킬 수 없습니다';
+  end if;
+  if exists (select 1 from public.admins a where a.email = target_mail) then
+    raise exception '관리자 계정입니다. 먼저 관리자에서 해제하세요';
+  end if;
+  insert into public.admin_logs (admin_email, action, target_email) values (me, 'delete', target_mail);
+  delete from auth.users where id = target;
+end;
+$$;
+
+-- 9. 관리자 명단 보기·초대·해제 (마스터만)
+create or replace function public.admin_list_admins()
+returns table (email text, role text, invited_by text, created_at timestamptz, signed_up boolean)
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform public.admin_require('master');
+  return query
+    select a.email, a.role, a.invited_by, a.created_at,
+           exists (select 1 from auth.users u where lower(u.email) = a.email and u.email_confirmed_at is not null)
+    from public.admins a
+    order by a.role, a.created_at;
+end;
+$$;
+
+create or replace function public.admin_invite(new_email text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('master');
+  clean text := lower(trim(new_email));
+begin
+  if clean !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception '이메일 주소를 확인해 주세요';
+  end if;
+  if exists (select 1 from public.admins a where a.email = clean) then
+    raise exception '이미 관리자로 등록된 이메일입니다';
+  end if;
+  insert into public.admins (email, role, invited_by) values (clean, 'viewer', me);
+  insert into public.admin_logs (admin_email, action, target_email) values (me, 'invite', clean);
+end;
+$$;
+
+create or replace function public.admin_remove(old_email text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('master');
+  clean text := lower(trim(old_email));
+begin
+  if exists (select 1 from public.admins a where a.email = clean and a.role = 'master') then
+    raise exception '마스터는 해제할 수 없습니다';
+  end if;
+  delete from public.admins a where a.email = clean;
+  insert into public.admin_logs (admin_email, action, target_email) values (me, 'remove', clean);
+end;
+$$;
+
+-- 10. 관리자 활동 기록 보기 (마스터만, 최근 200건)
+create or replace function public.admin_recent_logs()
+returns table (admin_email text, action text, target_email text, at timestamptz)
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform public.admin_require('master');
+  return query
+    select g.admin_email, g.action, g.target_email, g.at
+    from public.admin_logs g
+    order by g.at desc
+    limit 200;
+end;
+$$;
+
+-- 11. 실행 권한: 로그인한 사람만 호출 가능 (실제 허용 여부는 각 함수 안에서 확인)
+revoke execute on function public.admin_role() from public, anon;
+revoke execute on function public.admin_require(text) from public, anon, authenticated;
+revoke execute on function public.admin_get_ledger(uuid) from public, anon;
+revoke execute on function public.admin_save_ledger(uuid, jsonb) from public, anon;
+revoke execute on function public.admin_delete_member(uuid) from public, anon;
+revoke execute on function public.admin_list_admins() from public, anon;
+revoke execute on function public.admin_invite(text) from public, anon;
+revoke execute on function public.admin_remove(text) from public, anon;
+revoke execute on function public.admin_recent_logs() from public, anon;
+grant execute on function public.admin_role() to authenticated;
+grant execute on function public.admin_get_ledger(uuid) to authenticated;
+grant execute on function public.admin_save_ledger(uuid, jsonb) to authenticated;
+grant execute on function public.admin_delete_member(uuid) to authenticated;
+grant execute on function public.admin_list_admins() to authenticated;
+grant execute on function public.admin_invite(text) to authenticated;
+grant execute on function public.admin_remove(text) to authenticated;
+grant execute on function public.admin_recent_logs() to authenticated;
+
+-- ========== 5. 소득률 분석 ==========
+create or replace function public.admin_all_ledgers()
+returns table (user_id uuid, email text, clinic_name text, owner_name text, status text, ledger jsonb)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('viewer');
+begin
+  insert into public.admin_logs (admin_email, action, target_email) values (me, 'summary', '전체 회원');
+  return query
+    select u.id, u.email::text, p.clinic_name, p.owner_name, p.status, l.data
+    from public.ledgers l
+    join auth.users u on u.id = l.user_id
+    left join public.profiles p on p.user_id = l.user_id;
+end;
+$$;
+revoke execute on function public.admin_all_ledgers() from public, anon;
+grant execute on function public.admin_all_ledgers() to authenticated;
+
+-- ========== 6. 회원 탈퇴 ==========
+-- 회원 탈퇴: 로그인한 본인 계정만 삭제합니다. 가계부(ledgers)는 계정과 함께 자동 삭제됩니다.
+create or replace function public.delete_my_account()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in';
+  end if;
+  delete from auth.users where id = auth.uid();
+end;
+$$;
+revoke execute on function public.delete_my_account() from public, anon;
+grant execute on function public.delete_my_account() to authenticated;

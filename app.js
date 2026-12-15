@@ -21,13 +21,6 @@ function normalize(raw){
   };
 }
 let data = normalize(null);
-// Data saved in this browser before accounts existed; offered for transfer on first sign-in.
-let localData = null;
-try {
-  const saved = localStorage.getItem(storageKey);
-  if (saved) localData = normalize(JSON.parse(saved));
-} catch { localData = null; }
-const hasContent = d => Boolean(d && (Object.keys(d.entries).length || d.rules.length || Object.keys(d.tax).length || d.carryAssets?.length || Object.keys(d.depResets||{}).length));
 let year = currentYear;
 let month = currentMonth;
 let tab = "entry";
@@ -49,6 +42,7 @@ const adminFlag = "taxchart-admin-login";
 let saveTimer = null;
 let saving = false;
 let dirty = false;
+let saveBlockedNotified = false;
 function save(){
   if(!user) return;
   if(adminRole && (!viewingMember || viewingMember.readOnly)) return;
@@ -74,6 +68,16 @@ async function flush(){
   if(!user || user.id !== owner) return;
   if(error){
     dirty = true;
+    // 권한·로그인 문제는 다시 시도해도 안 되므로 멈추고 알려 준다.
+    const detail = `${error.code||""} ${error.message||""}`;
+    if(/42501|row-level security|foreign key|PGRST301|JWT|권한/i.test(detail)){
+      setStatus("저장할 수 없음 · 다시 로그인해 주세요");
+      if(!saveBlockedNotified){
+        saveBlockedNotified = true;
+        alert("저장 권한이 없습니다. 이용 승인이 취소되었거나 로그인이 만료되었을 수 있습니다.\n로그아웃한 뒤 다시 로그인해 주세요. 계속 안 되면 택스닥터로 문의해 주세요.");
+      }
+      return;
+    }
     setStatus("저장 실패 · 인터넷 연결을 확인하세요");
     saveTimer = setTimeout(flush,5000);
   } else if(dirty){
@@ -349,7 +353,7 @@ function depreciationFor(y,m){
     if(reset!==null && py<reset) continue;
     const entry=depreciationSchedule(asset,py,pm).find(row=>row.year===y);
     const amount=monthlyShare(entry,m);
-    if(amount) items.push({name:`${asset.name.trim()||"자산 "+(index+1)} (${py}년 ${pm}월 구입)`,amount});
+    if(amount) items.push({name:`${String(asset.name||"").trim()||"자산 "+(index+1)} (${py}년 ${pm}월 구입)`,amount});
   }
   return items;
 }
@@ -372,7 +376,7 @@ function baseSummary(y,m){
       sums[type] += amount;
       const scheduled=type==="transfer" && recurring(y,m,i);
       if(scheduled) recurringTotal += amount;
-      if(type!=="sales") addCost(scheduled?"정기결제":title,row.name.trim()||`${label} ${i+1}`,amount);
+      if(type!=="sales") addCost(scheduled?"정기결제":title,String(row.name||"").trim()||`${label} ${i+1}`,amount);
       if(data.entries[key(y,m)]?.[type]?.[i]?.amount) hasManual = true;
     }
   }
@@ -383,7 +387,7 @@ function baseSummary(y,m){
   assetList(y,m).forEach((asset,i)=>{
     const amount=numeric(asset?.amount);
     if(!amount) return;
-    addCost("자산 구입액 차감",`${asset.name.trim()||"자산 "+(i+1)} (${assetMethods[asset.method]||"카드"} 결제분, 감가상각으로 반영)`,-amount);
+    addCost("자산 구입액 차감",`${String(asset.name||"").trim()||"자산 "+(i+1)} (${assetMethods[asset.method]||"카드"} 결제분, 감가상각으로 반영)`,-amount);
     recurringTotal -= amount;
     hasManual = true;
   });
@@ -617,7 +621,7 @@ function taxOutput(){
     <section class="tax-result-group"><h3>소득공제</h3><div class="result">
       ${year>=2017?line("노란우산 적용 소득공제",money(umbrella.applied)):""}
       ${line("원장 국민연금 소득공제 (추정)",money(pensionDeduction))}
-      ${extraItems(settings,"deduction").filter(item=>numeric(item.amount)).map(item=>line(safe(item.name.trim()||"추가 소득공제"),money(numeric(item.amount)))).join("")}
+      ${extraItems(settings,"deduction").filter(item=>numeric(item.amount)).map(item=>line(safe(String(item.name||"").trim()||"추가 소득공제"),money(numeric(item.amount)))).join("")}
       ${line("소득공제 합계",money(deductions),"total")}
     </div></section>
     <section class="tax-result-group"><h3>세액 계산</h3><div class="result">
@@ -1306,7 +1310,7 @@ function validBizNo(value){
 }
 const gateBrand='<div class="brand"><span class="brandmark"><img src="assets/taxdoctor-logo.jpg" alt="택스닥터 로고"></span><div><strong>택스차트</strong><small>사업자용 가계부</small></div></div>';
 function gateFooter(){
-  return `<div class="gatefoot"><span>${safe(user?.email||"")}</span><button type="button" class="linkbtn" data-gate="logout">로그아웃</button></div>
+  return `<div class="gatefoot"><span>${safe(user?.email||"")}</span><span><button type="button" class="linkbtn" data-gate="logout">로그아웃</button><button type="button" class="linkbtn withdraw" data-gate="withdraw">회원 탈퇴</button></span></div>
     <p class="hint gatecontact">문의: 택스닥터 석혜승원장 <a href="tel:01039275196">010-3927-5196</a></p>`;
 }
 function showGate(account,profile,editing=false){
@@ -1378,6 +1382,7 @@ gateCard.addEventListener("click",async event=>{
   const action=event.target.closest("[data-gate]")?.dataset.gate;
   if(!action) return;
   if(action==="logout"){ await db.auth.signOut(); leaveApp(); return; }
+  if(action==="withdraw"){ await withdrawAccount(); return; }
   if(action==="edit"){ showGate(user,gateProfile,true); return; }
   if(action==="cancel"){ showGate(user,gateProfile); return; }
   if(action==="recheck"){
@@ -1418,16 +1423,19 @@ async function loadLedger(account){
   const {data:row,error} = await db.from("ledgers").select("data").eq("user_id",account.id).maybeSingle();
   if(user?.id !== account.id) return;
   if(error){
-    user = null;
+    signedOutError = "";
+    signedOutNotice = "";
+    await db.auth.signOut({scope:"local"});
+    leaveApp();
     showAuthMessage("가계부를 불러오지 못했습니다. 잠시 후 다시 로그인해 주세요. (" + error.message + ")");
     return;
   }
+  saveBlockedNotified = false;
   if(row){
     data = normalize(row.data);
     if(migrateCarry(data)) save();
   } else {
-    const transfer = hasContent(localData) && confirm("이 브라우저에 저장된 기존 가계부가 있습니다. 내 계정으로 옮길까요?");
-    data = transfer ? localData : normalize(null);
+    data = normalize(null);
     save();
   }
   authPassword.value = "";
@@ -1481,7 +1489,8 @@ if(linkParams.get("error") || linkParams.get("error_code")){
     ? "메일 링크가 만료되었거나 이미 사용되었습니다. 다시 요청해 주세요."
     : "메일 링크를 처리하지 못했습니다. 다시 시도해 주세요.");
 }
-document.querySelector("#withdraw").addEventListener("click",async()=>{
+document.querySelector("#withdraw").addEventListener("click",()=>withdrawAccount());
+async function withdrawAccount(){
   const answer = prompt("탈퇴하면 계정과 모든 가계부 기록이 영구 삭제되며 되돌릴 수 없습니다.\n계속하려면 '탈퇴'라고 입력하세요.");
   if(answer === null) return;
   if(answer.trim() !== "탈퇴"){ alert("'탈퇴'라고 정확히 입력해야 탈퇴됩니다."); return; }
@@ -1495,11 +1504,10 @@ document.querySelector("#withdraw").addEventListener("click",async()=>{
     return;
   }
   try { localStorage.removeItem(storageKey); } catch {}
-  localData = null;
   signedOutNotice = "탈퇴가 완료되었습니다. 그동안 이용해 주셔서 감사합니다.";
   await db.auth.signOut({scope:"local"});
   leaveApp();
-});
+}
 if(!db){
   setAuthMode("login","서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.");
   authSubmit.disabled = true;
