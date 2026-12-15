@@ -3,7 +3,7 @@ const date = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Seoul",year:"numer
 const currentYear = +date.find(part => part.type === "year").value;
 const currentMonth = +date.find(part => part.type === "month").value;
 const months = Array.from({length:12},(_,i)=>i+1);
-const types = {sales:{title:"매출",label:"매출 항목",count:5},card:{title:"카드 비용",label:"카드명",count:10},transfer:{title:"계좌이체 비용",label:"비용 항목",count:20}};
+const types = {sales:{title:"매출",label:"매출 항목",count:5},card:{title:"카드 비용",label:"카드명",count:5},transfer:{title:"계좌이체 비용",label:"비용 항목",count:10}};
 const storageKey = "clinic-business-ledger-v1";
 const blank = {name:"",amount:""};
 const view = document.querySelector("#view");
@@ -185,6 +185,61 @@ function payrollPanel(ledger){
     </div>
   </section>`;
 }
+// ---------- 감가상각 자산 ----------
+// 정률법 상각률 (법인세법 시행규칙 별표4, 소득세법 준용). 기구·비품 기준내용연수 5년.
+const assetRates = {4:0.528,5:0.451,6:0.394};
+const assetMethods = {card:"카드",transfer:"계좌이체"};
+const newAsset = () => ({name:"",amount:"",method:"card",life:"5"});
+function assetList(y,m){
+  const list=data.entries[key(y,m)]?.assets;
+  return Array.isArray(list) ? list : [];
+}
+// Yearly depreciation for one asset: first year prorated from the purchase month,
+// then the declining-balance rate on the remaining book value. When the remainder
+// would fall to 5% of cost or less, the rest (minus a 1,000원 memo value) is expensed.
+function depreciationSchedule(asset,y0,m0){
+  const cost=numeric(asset.amount);
+  const life=assetRates[asset.life]?+asset.life:5;
+  const rate=assetRates[life];
+  const memo=Math.min(Math.floor(cost*0.05),1000);
+  const schedule=[];
+  let book=cost;
+  for(let y=y0; book>memo && schedule.length<30; y++){
+    const start=y===y0?m0:1;
+    let amount=Math.floor(book*rate*(13-start)/12);
+    if(book-amount<=cost*0.05) amount=book-memo;
+    schedule.push({year:y,start,amount});
+    book-=amount;
+  }
+  return schedule;
+}
+function monthlyShare(entry,m){
+  if(!entry || m<entry.start) return 0;
+  const count=13-entry.start;
+  const base=Math.floor(entry.amount/count);
+  return m===12 ? entry.amount-base*(count-1) : base;
+}
+function allAssets(){
+  const found=[];
+  for(const [k,values] of Object.entries(data.entries)){
+    const match=/^(\d+)-(\d+)$/.exec(k);
+    if(!match || !Array.isArray(values?.assets)) continue;
+    values.assets.forEach((asset,i)=>{
+      if(isObject(asset) && numeric(asset.amount)>0) found.push({asset,index:i,y:+match[1],m:+match[2]});
+    });
+  }
+  return found;
+}
+function depreciationFor(y,m){
+  const items=[];
+  for(const {asset,index,y:py,m:pm} of allAssets()){
+    if(stamp(py,pm)>stamp(y,m)) continue;
+    const entry=depreciationSchedule(asset,py,pm).find(row=>row.year===y);
+    const amount=monthlyShare(entry,m);
+    if(amount) items.push({name:`${asset.name.trim()||"자산 "+(index+1)} (${py}년 ${pm}월 구입)`,amount});
+  }
+  return items;
+}
 function baseSummary(y,m){
   const sums = {sales:0,card:0,transfer:0};
   const costItems=[];
@@ -210,6 +265,17 @@ function baseSummary(y,m){
       if(data.entries[key(y,m)]?.[type]?.[i]?.amount) hasManual = true;
     }
   }
+  for(const item of depreciationFor(y,m)){
+    addCost("감가상각비",item.name,item.amount);
+    recurringTotal += item.amount;
+  }
+  assetList(y,m).forEach((asset,i)=>{
+    const amount=numeric(asset?.amount);
+    if(!amount) return;
+    addCost("자산 구입액 차감",`${asset.name.trim()||"자산 "+(i+1)} (${assetMethods[asset.method]||"카드"} 결제분, 감가상각으로 반영)`,-amount);
+    recurringTotal -= amount;
+    hasManual = true;
+  });
   const cost=costItems.reduce((sum,item)=>sum+item.amount,0);
   hasManual ||= Boolean(payroll.gross || payroll.net || rent);
   return {...sums,cost,income:sums.sales-cost,recurringTotal,hasManual,costItems};
@@ -251,7 +317,7 @@ function overview(){
   const {rows}=yearLedger(year);
   const total=annual(rows);
   return heading(year+"년 연간 현황","월별 매출과 비용으로 병·의원의 손익을 확인하세요.",'<button class="primary" data-tab="entry">월별 입력</button>')+
-    metrics(total)+chart(rows)+`<section class="panel"><div class="panelhead"><div><h2>월별 손익 내역</h2><p class="hint">입력 금액과 해당 월의 정기결제·직원 인건비를 합산합니다.</p></div><button class="soft" data-tab="tax">소득세 예측</button></div>
+    metrics(total)+chart(rows)+`<section class="panel"><div class="panelhead"><div><h2>월별 손익 내역</h2><p class="hint">입력 금액과 해당 월의 정기결제·직원 인건비·감가상각비를 합산합니다. 감가상각 자산을 산 달에는 카드·이체에 들어 있는 구입금액을 뺍니다.</p></div><button class="soft" data-tab="tax">소득세 예측</button></div>
     <div class="scroll"><table><thead><tr><th scope="col">월</th><th scope="col">매출</th><th scope="col">비용</th><th scope="col">소득</th><th scope="col">소득률</th><th scope="col">비용 내역</th></tr></thead><tbody>${rows.map((row,i)=>`<tr><td><button class="linkbtn" data-month="${i+1}">${i+1}월</button></td>${summaryCells(row)}<td><button class="soft" data-cost-detail="${i+1}" aria-label="${i+1}월 비용 상세보기">상세보기</button></td></tr>`).join("")}</tbody><tfoot><tr><td>연간 합계</td>${summaryCells(total)}<td></td></tr></tfoot></table></div></section><dialog id="costDetails" class="cost-details" aria-labelledby="costDetailsTitle"></dialog>`;
 }
 function costDetailContent(y,m,row){
@@ -285,6 +351,42 @@ function entryPanel(type){
     ${type==="transfer"?`<div class="rec">${rule?`<small>${ending?"이달 종료":"정기결제"}</small>`:""}<button class="soft" data-rec="${i}" ${ending?"disabled":""} aria-label="${i+1}번 정기결제 ${rule?"해지":"시작"}">${rule?"해지":"정기결제 시작"}</button><button class="soft delete-row" data-delete-transfer="${i}" aria-label="${i+1}번 계좌이체 행 삭제" ${!row.name&&!row.amount?"disabled":""}>삭제</button></div>`:""}</div>`;
   }).join("")}</section>`;
 }
+function assetPlan(asset){
+  const amount=numeric(asset.amount);
+  if(!amount) return "";
+  const schedule=depreciationSchedule(asset,year,month);
+  const first=schedule[0];
+  const months=13-month;
+  return `올해 감가상각비 ${money(first?.amount??0)} (${month}월~12월 ${months}개월, 매월 약 ${money(Math.floor((first?.amount??0)/months))}) · ${schedule.length}개 연도에 나눠 반영 · 이번 달 ${assetMethods[asset.method]||"카드"} 비용에서 ${money(amount)} 차감`;
+}
+function assetSummary(){
+  const items=depreciationFor(year,month);
+  const total=items.reduce((sum,item)=>sum+item.amount,0);
+  return items.length
+    ? `<strong>${month}월 감가상각비 반영 ${money(total)}</strong><ul>${items.map(item=>`<li>${safe(item.name)} <span>${money(item.amount)}</span></li>`).join("")}</ul>`
+    : `<span>${month}월에 반영되는 감가상각비가 없습니다.</span>`;
+}
+function assetPanel(){
+  const saved=assetList(year,month);
+  const shown=saved.length?saved:[newAsset()];
+  return `<section class="panel wide assets">
+    <div class="panelhead"><div><div class="entry-panel-title"><h3>감가상각 자산 구입비용</h3><span class="entry-notice asset-notice">가구나 기기 등 당해연도 비용처리 하지 않고 계속 두고 쓰는 물품 구입비용</span></div>
+    <p class="hint">진료 장비·의료기기, 진료 의자·가구, 컴퓨터처럼 여러 해 동안 쓰는 물품은 산 해에 한꺼번에 비용으로 처리하지 않고, 쓰는 기간(내용연수)에 나눠 비용으로 반영합니다. 이것을 감가상각이라고 합니다.</p>
+    <p class="hint">세법의 기본 방식인 <b>정률법</b>으로 계산합니다. 구입한 해에는 구입한 달부터 12월까지 개월 수만큼만(월할) 상각하고, 다음 해부터는 남은 금액에 상각률을 곱합니다. 내용연수 5년이면 해마다 남은 금액의 45.1%가 비용이 됩니다.</p>
+    <p class="hint">구입금액은 카드 비용 또는 계좌이체 비용에도 그대로 입력해 두세요. 구입한 달 비용에서 같은 금액을 빼서 중복을 없애고, 감가상각비로 나눠 반영합니다.</p>
+    <p class="hint">기구·비품·의료기기는 기준내용연수 5년이며 4~6년 중 선택해 신고할 수 있습니다. 거래 단위별 100만 원 이하의 소액 자산은 산 해에 바로 비용처리할 수 있어 여기에 입력하지 않아도 됩니다. 정확한 처리는 세무 대리인과 확인하세요.</p></div>
+    <button class="soft add-entry" data-add-asset aria-label="감가상각 자산 추가">+</button></div>
+    ${shown.map((asset,i)=>`<div class="assetrow" data-asset="${i}">
+      <input aria-label="자산 ${i+1} 이름" placeholder="자산명 (예: 진료 의자)" maxlength="80" value="${safe(asset.name??"")}" data-asset-field="name">
+      <input aria-label="자산 ${i+1} 구입금액" inputmode="numeric" placeholder="구입금액 0원" value="${fmt(asset.amount??"")}" data-asset-field="amount">
+      <select aria-label="자산 ${i+1} 결제수단" data-asset-field="method">${Object.entries(assetMethods).map(([v,t])=>`<option value="${v}" ${asset.method===v?"selected":""}>${t}</option>`).join("")}</select>
+      <select aria-label="자산 ${i+1} 내용연수" data-asset-field="life">${[4,5,6].map(n=>`<option value="${n}" ${String(asset.life??5)===String(n)?"selected":""}>내용연수 ${n}년</option>`).join("")}</select>
+      <button class="soft delete-row" data-remove-asset="${i}" aria-label="자산 ${i+1} 삭제" ${saved.length?"":"disabled"}>삭제</button>
+      <p class="hint asset-plan" aria-live="polite">${assetPlan(asset)}</p>
+    </div>`).join("")}
+    <div class="asset-summary" id="assetSummary" aria-live="polite">${assetSummary()}</div>
+  </section>`;
+}
 function rentPanel(){
   const rent=data.entries[key(year,month)]?.rent ?? "";
   return `<section class="panel">
@@ -306,6 +408,7 @@ function entry(){
       ${rentPanel()}
       ${entryPanel("card")}
       ${entryPanel("transfer")}
+      ${assetPanel()}
     </section>`;
 }
 function taxSettings(){
@@ -389,7 +492,7 @@ function taxOutput(){
       ${numeric(settings.paid)?line("기납부세액",money(numeric(settings.paid))):""}
       ${line(additional<0?"예상 초과 납부액":"예상 납부액 (기납부세액 차감 후)",money(Math.abs(additional)),"total")}
     </div></section>
-    <p class="hint">${settings.mode==="entered"?"입력된 월별 금액, 정기결제 및 원장 보험료 추정액을 반영했습니다.":`실적 기준 ${result.cutoff?result.cutoff+"월":"미설정"} · 평균 산정에 사용한 입력 월 ${result.baseline}개`}</p>`;
+    <p class="hint">${settings.mode==="entered"?"입력된 월별 금액, 정기결제, 감가상각비 및 원장 보험료 추정액을 반영했습니다.":`실적 기준 ${result.cutoff?result.cutoff+"월":"미설정"} · 평균 산정에 사용한 입력 월 ${result.baseline}개`}</p>`;
 }
 function taxPage(){
   const s=taxSettings();
@@ -398,7 +501,7 @@ function taxPage(){
     `<div class="taxgrid"><section class="panel"><div class="panelhead"><h2>예측 조건</h2></div><div class="taxfields">
     <label>예측 방식<select data-tax="mode"><option value="average">미입력 월에 평균 적용</option><option value="entered" ${s.mode==="entered"?"selected":""}>입력한 금액으로 계산</option></select></label>
     <label>실적 기준월<select data-tax="cutoff" ${s.mode==="entered"?"disabled":""}><option value="">최근 입력월 (자동)</option>${[0,...months].map(m=>`<option value="${m}" ${s.cutoff===String(m)?"selected":""}>${m?m+"월까지":"실적 없음"}</option>`).join("")}</select></label>
-    <p class="hint">기준월 이후 금액을 입력한 달에는 입력값을 적용합니다. 비어 있는 달에는 입력한 실적 월의 평균 매출·변동비와 해당 월 정기결제를 적용합니다.</p>
+    <p class="hint">기준월 이후 금액을 입력한 달에는 입력값을 적용합니다. 비어 있는 달에는 입력한 실적 월의 평균 매출·변동비와 해당 월 정기결제·감가상각비를 적용합니다.</p>
     ${input("other","합산할 다른 종합소득금액")}<fieldset class="taxitems"><legend>노란우산공제</legend>
     ${year>=2017?input("umbrella","연간 부금 납입액")+'<p class="hint">장부의 예상 병·의원 사업소득으로 한도를 정합니다. 다른 사업소득 합산, 부동산임대업 또는 종전 가입 규정이 적용되면 직접 산정한 공제액을 아래 항목으로 입력하세요.</p>':'<p class="hint">2016년 귀속분은 적용 공제액을 아래 항목에 직접 입력하세요.</p>'}</fieldset>
     <p class="hint">직접 추가하는 항목에는 공제 요건과 한도를 적용한 금액을 입력하세요. 자동 반영된 원장 국민연금은 중복 입력하지 마세요.</p>
@@ -466,6 +569,22 @@ document.addEventListener("click",event=>{
   if(button.dataset.month){month=+button.dataset.month;tab="entry";render();window.scrollTo(0,0);}
   if(button.dataset.rec!=null) toggleRecurring(+button.dataset.rec);
   if(button.dataset.deleteTransfer!=null) clearTransferRow(+button.dataset.deleteTransfer);
+  if(button.hasAttribute("data-add-asset") || button.dataset.removeAsset!=null){
+    const values=data.entries[key(year,month)] ??= {};
+    const list=values.assets ??= [];
+    let focusIndex;
+    if(button.hasAttribute("data-add-asset")){
+      if(!list.length) list.push(newAsset());
+      list.push(newAsset());
+      focusIndex=list.length-1;
+    } else {
+      list.splice(+button.dataset.removeAsset,1);
+      if(!list.length) delete values.assets;
+    }
+    save();
+    render();
+    (focusIndex!=null ? view.querySelector(`[data-asset="${focusIndex}"] input`) : view.querySelector("[data-add-asset]"))?.focus({preventScroll:focusIndex==null});
+  }
   const itemType=button.dataset.addItem || button.dataset.removeItem;
   if(itemType){
     const settings=data.tax[year] ??= {};
@@ -506,6 +625,22 @@ view.addEventListener("input",event=>{
     }
     save();
     refreshEntryTotals();
+  }
+  if(input.dataset.assetField){
+    const row=input.closest(".assetrow");
+    const index=+row.dataset.asset;
+    const values=data.entries[key(year,month)] ??= {};
+    const list=values.assets ??= [];
+    while(list.length<=index) list.push(newAsset());
+    const asset=list[index];
+    const fieldName=input.dataset.assetField;
+    asset[fieldName]=fieldName==="amount"?digits(input.value):input.value;
+    if(fieldName==="amount") input.value=fmt(asset.amount);
+    row.querySelector(".asset-plan").textContent=assetPlan(asset);
+    row.querySelector("[data-remove-asset]").disabled=false;
+    save();
+    refreshEntryTotals();
+    document.querySelector("#assetSummary").innerHTML=assetSummary();
   }
   if(input.hasAttribute("data-rent")){
     const values=data.entries[key(year,month)] ??= {};
