@@ -39,11 +39,17 @@ const stamp = (y,m) => y*12+m-1;
 const key = (y,m) => y+"-"+m;
 // Cloud saving: changes are grouped and sent to Supabase shortly after typing stops.
 let user = null;
+let adminRole = null;      // "master" | "viewer" | null
+let viewingMember = null;  // {id,email,readOnly} while an admin opens a member ledger
+const adminCache = {members:null,admins:null,logs:null};
+let memberFilter = "";
+const adminFlag = "taxchart-admin-login";
 let saveTimer = null;
 let saving = false;
 let dirty = false;
 function save(){
   if(!user) return;
+  if(adminRole && (!viewingMember || viewingMember.readOnly)) return;
   dirty = true;
   setStatus("저장 중…");
   clearTimeout(saveTimer);
@@ -56,9 +62,11 @@ async function flush(){
   saving = true;
   dirty = false;
   const owner = user.id;
+  const target = viewingMember?.id;
   let error;
   try {
-    ({error} = await db.from("ledgers").upsert({user_id:owner,data,updated_at:new Date().toISOString()}));
+    if(target) ({error} = await db.rpc("admin_save_ledger",{target,payload:data}));
+    else ({error} = await db.from("ledgers").upsert({user_id:owner,data,updated_at:new Date().toISOString()}));
   } catch(problem) { error = problem; }
   saving = false;
   if(!user || user.id !== owner) return;
@@ -311,7 +319,8 @@ function taxAmount(base){
   }
   return Math.floor(tax/100);
 }
-const labels={overview:"연간 현황",entry:"월별 입력",tax:"소득세 예측"};
+const labels={overview:"연간 현황",entry:"월별 입력",tax:"소득세 예측",members:"회원 목록",admins:"관리자 관리",logs:"관리 기록"};
+const adminTabs=["members","admins","logs"];
 // 귀속연도: 2026년부터 10년 (해가 지나 2035년을 넘기면 올해까지 늘어남)
 const firstYear=2026;
 const lastYear=Math.max(firstYear+9,currentYear);
@@ -524,12 +533,133 @@ function taxPage(){
     <div class="sources"><a href="https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7873&mi=2227" target="_blank" rel="noopener">국세청 세율</a><a href="https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1021850161" target="_blank" rel="noopener">지방세법 제92조</a><a href="https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1022565429" target="_blank" rel="noopener">노란우산 공제한도</a></div></section></div>`;
 }
 function render(){
-  document.querySelector("#crumb").textContent=labels[tab];
-  document.querySelectorAll("#nav button").forEach(button=>{
+  if(adminRole && !viewingMember && !adminTabs.includes(tab)) tab="members";
+  if(adminRole!=="master" && (tab==="admins" || tab==="logs")) tab="members";
+  document.body.classList.toggle("viewing-member",Boolean(viewingMember));
+  document.querySelector("#crumb").textContent=viewingMember?`${viewingMember.email} · ${labels[tab]}`:labels[tab];
+  document.querySelectorAll("#nav button, #adminNav button").forEach(button=>{
     if(button.dataset.tab===tab) button.setAttribute("aria-current","page");
     else button.removeAttribute("aria-current");
   });
-  view.innerHTML=({overview,entry,tax:taxPage})[tab]();
+  view.innerHTML=({overview,entry,tax:taxPage,members:membersPage,admins:adminsPage,logs:logsPage})[tab]();
+  if(viewingMember && !adminTabs.includes(tab)){
+    view.insertAdjacentHTML("afterbegin",`<div class="member-banner ${viewingMember.readOnly?"":"editing"}"><div><strong>${safe(viewingMember.email)}</strong> 회원의 가계부 · ${viewingMember.readOnly?"보기 전용":"편집 중 (바꾼 내용이 회원 가계부에 바로 저장됩니다)"}</div><button class="soft" data-exit-member>회원 목록으로</button></div>`);
+    if(viewingMember.readOnly) lockView();
+  }
+}
+// Read-only member view: every field and every editing button is disabled.
+function lockView(){
+  view.querySelectorAll("input,select,textarea").forEach(el=>{el.disabled=true;});
+  view.querySelectorAll("[data-add-entry],[data-rec],[data-delete-row],[data-add-asset],[data-remove-asset],[data-copy-payroll],[data-add-item],[data-remove-item]").forEach(el=>{el.disabled=true;});
+}
+// ---------- 관리자 화면 ----------
+const when=value=>value?new Date(value).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",year:"2-digit",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
+const roleName={master:"마스터",viewer:"관리자"};
+async function adminCall(name,args){
+  const {data:result,error}=await db.rpc(name,args);
+  if(error) throw error;
+  return result;
+}
+async function loadAdmin(kind){
+  const fn={members:"admin_list_members",admins:"admin_list_admins",logs:"admin_recent_logs"}[kind];
+  try { adminCache[kind]=await adminCall(fn) ?? []; }
+  catch(error){ adminCache[kind]=[]; alert("목록을 불러오지 못했습니다. ("+error.message+")"); }
+  if(tab===kind && !viewingMember) render();
+}
+function memberRows(){
+  const q=memberFilter.trim().toLowerCase();
+  const list=(adminCache.members||[]).filter(m=>!q || String(m.email).toLowerCase().includes(q));
+  if(!list.length) return `<tr><td colspan="6" class="empty">${q?"검색 결과가 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
+  return list.map(m=>`<tr>
+    <td class="emailcell">${safe(m.email)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}</td>
+    <td>${when(m.joined_at)}</td><td>${when(m.last_sign_in_at)}</td><td>${when(m.saved_at)}</td>
+    <td>${m.confirmed?"인증 완료":'<span class="muted">메일 미인증</span>'}</td>
+    <td class="actions"><button class="soft" data-view-member="${m.user_id}" data-email="${safe(m.email)}">보기</button>${adminRole==="master"?`<button class="soft" data-edit-member="${m.user_id}" data-email="${safe(m.email)}">편집</button>${m.admin_role?"":`<button class="soft delete-row" data-delete-member="${m.user_id}" data-email="${safe(m.email)}">탈퇴</button>`}`:""}</td>
+  </tr>`).join("");
+}
+function membersPage(){
+  if(!adminCache.members){ loadAdmin("members"); return heading("회원 목록","회원 목록을 불러오는 중입니다…"); }
+  const total=adminCache.members.length;
+  const confirmed=adminCache.members.filter(m=>m.confirmed).length;
+  return heading("회원 목록",`전체 ${total}명 · 메일 인증 ${confirmed}명`,'<button class="soft" data-refresh="members">새로고침</button>')+
+    `<section class="panel"><div class="panelhead"><label class="membersearch">이메일 검색<input type="search" data-member-search placeholder="이메일 일부를 입력하세요" value="${safe(memberFilter)}"></label></div>
+    <div class="scroll"><table class="admintable"><thead><tr><th>이메일</th><th>가입일</th><th>최근 로그인</th><th>마지막 저장</th><th>상태</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
+    <p class="hint">${adminRole==="master"?"보기: 읽기 전용으로 엽니다. 편집: 회원 가계부를 고칠 수 있습니다. 탈퇴: 계정과 가계부를 영구 삭제합니다.":"관리자 권한으로는 회원 가계부를 읽기 전용으로만 볼 수 있습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p></section>`;
+}
+function adminsPage(){
+  if(!adminCache.admins){ loadAdmin("admins"); return heading("관리자 관리","불러오는 중입니다…"); }
+  return heading("관리자 관리","관리자를 초대하거나 해제합니다.")+
+    `<section class="panel"><h2>관리자 초대</h2>
+    <form class="inviteform" id="inviteForm"><input type="email" id="inviteEmail" placeholder="초대할 이메일 주소" required><button class="primary" type="submit">초대하기</button></form>
+    <p class="hint">초대한 관리자는 모든 회원의 가계부를 <b>읽기 전용</b>으로 볼 수 있습니다. 편집·탈퇴·관리자 초대는 마스터만 할 수 있습니다.</p>
+    <p class="hint">초대받은 사람은 택스차트에 <b>같은 이메일로 회원가입</b>(이미 회원이면 생략)한 뒤, 로그인 화면 아래의 <b>관리자 로그인</b>으로 들어오면 됩니다. 초대 메일은 자동으로 가지 않으니 직접 알려 주세요.</p></section>
+    <section class="panel"><h2>관리자 명단</h2><div class="scroll"><table class="admintable"><thead><tr><th>이메일</th><th>권한</th><th>가입 여부</th><th>초대한 사람</th><th>등록일</th><th>관리</th></tr></thead><tbody>
+    ${adminCache.admins.map(a=>`<tr><td class="emailcell">${safe(a.email)}</td><td><span class="rolebadge small">${roleName[a.role]||a.role}</span></td><td>${a.signed_up?"가입 완료":'<span class="muted">아직 가입 전</span>'}</td><td>${safe(a.invited_by||"—")}</td><td>${when(a.created_at)}</td><td>${a.role==="master"?"":`<button class="soft delete-row" data-remove-admin="${safe(a.email)}">해제</button>`}</td></tr>`).join("")}
+    </tbody></table></div></section>`;
+}
+const actionName={view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제"};
+function logsPage(){
+  if(!adminCache.logs){ loadAdmin("logs"); return heading("관리 기록","불러오는 중입니다…"); }
+  return heading("관리 기록","관리자가 회원 정보를 열람·편집·삭제한 기록입니다. (최근 200건)",'<button class="soft" data-refresh="logs">새로고침</button>')+
+    `<section class="panel"><div class="scroll"><table class="admintable"><thead><tr><th>일시</th><th>관리자</th><th>작업</th><th>대상</th></tr></thead><tbody>
+    ${adminCache.logs.length?adminCache.logs.map(g=>`<tr><td>${when(g.at)}</td><td class="emailcell">${safe(g.admin_email)}</td><td>${actionName[g.action]||safe(g.action)}</td><td class="emailcell">${safe(g.target_email||"—")}</td></tr>`).join(""):'<tr><td colspan="4" class="empty">기록이 없습니다.</td></tr>'}
+    </tbody></table></div><p class="hint">개인정보 보호를 위해 관리 기록은 지울 수 없게 되어 있습니다.</p></section>`;
+}
+async function openMember(id,email,readOnly){
+  setStatus("회원 가계부를 여는 중…");
+  try {
+    const ledger=await adminCall("admin_get_ledger",{target:id});
+    data=normalize(ledger);
+    viewingMember={id,email,readOnly};
+    tab="entry";
+    month=currentMonth;
+    render();
+    window.scrollTo(0,0);
+    setStatus(readOnly?"보기 전용 · 저장되지 않음":"편집 중 · 회원 가계부에 저장");
+  } catch(error){
+    setStatus("관리자 모드");
+    alert("회원 가계부를 열지 못했습니다. ("+error.message+")");
+  }
+}
+async function exitMember(nextTab="members"){
+  if(dirty || saving){
+    while(saving) await new Promise(r=>setTimeout(r,100));
+    await flush();
+    if(dirty && !confirm("아직 저장되지 않은 편집 내용이 있습니다. 그래도 나갈까요?")) return;
+  }
+  dirty=false;
+  viewingMember=null;
+  data=normalize(null);
+  adminCache.members=null;
+  if(nextTab==="logs") adminCache.logs=null;
+  tab=nextTab;
+  setStatus("관리자 모드");
+  render();
+  window.scrollTo(0,0);
+}
+async function deleteMember(id,email){
+  const answer=prompt(`${email} 회원을 탈퇴시키면 계정과 가계부가 영구 삭제되며 되돌릴 수 없습니다.\n계속하려면 회원 이메일을 그대로 입력하세요.`);
+  if(answer===null) return;
+  if(answer.trim().toLowerCase()!==email.toLowerCase()){ alert("이메일이 일치하지 않아 취소했습니다."); return; }
+  try { await adminCall("admin_delete_member",{target:id}); alert(`${email} 회원을 탈퇴 처리했습니다.`); }
+  catch(error){ alert("탈퇴 처리에 실패했습니다. ("+error.message+")"); }
+  adminCache.members=null; adminCache.logs=null;
+  render();
+}
+async function removeAdmin(email){
+  if(!confirm(`${email} 관리자를 해제할까요? 해제하면 회원 정보를 볼 수 없게 됩니다.`)) return;
+  try { await adminCall("admin_remove",{old_email:email}); }
+  catch(error){ alert("해제하지 못했습니다. ("+error.message+")"); }
+  adminCache.admins=null; adminCache.logs=null;
+  render();
+}
+async function inviteAdmin(email){
+  try {
+    await adminCall("admin_invite",{new_email:email});
+    alert(`${email} 을(를) 관리자로 초대했습니다. 같은 이메일로 회원가입한 뒤 관리자 로그인으로 들어오도록 알려 주세요.`);
+  } catch(error){ alert("초대하지 못했습니다. ("+error.message+")"); return; }
+  adminCache.admins=null; adminCache.logs=null;
+  render();
 }
 function toggleRecurring(i){
   const time=stamp(year,month);
@@ -576,7 +706,18 @@ function addEntrySlot(type){
 document.addEventListener("click",event=>{
   const button=event.target.closest("button");
   if(!button) return;
-  if(button.dataset.tab){tab=button.dataset.tab;render();window.scrollTo(0,0);}
+  if(button.dataset.tab){
+    if(viewingMember && adminTabs.includes(button.dataset.tab)){ exitMember(button.dataset.tab); return; }
+    tab=button.dataset.tab;
+    if(adminTabs.includes(tab)) adminCache[tab]=null;
+    render();window.scrollTo(0,0);
+  }
+  if(button.dataset.refresh){ adminCache[button.dataset.refresh]=null; render(); }
+  if(button.dataset.viewMember) openMember(button.dataset.viewMember,button.dataset.email,true);
+  if(button.dataset.editMember) openMember(button.dataset.editMember,button.dataset.email,false);
+  if(button.dataset.deleteMember) deleteMember(button.dataset.deleteMember,button.dataset.email);
+  if(button.dataset.removeAdmin) removeAdmin(button.dataset.removeAdmin);
+  if(button.hasAttribute("data-exit-member")) exitMember();
   if(button.dataset.addEntry) addEntrySlot(button.dataset.addEntry);
   if(button.dataset.costDetail) showCostDetails(+button.dataset.costDetail);
   if(button.hasAttribute("data-copy-payroll")) copyPreviousPayroll();
@@ -622,6 +763,11 @@ function refreshEntryTotals(){
 }
 view.addEventListener("input",event=>{
   const input=event.target;
+  if(input.hasAttribute("data-member-search")){
+    memberFilter=input.value;
+    document.querySelector("#memberRows").innerHTML=memberRows();
+    return;
+  }
   if(input.dataset.field){
     const entryRow=input.closest(".entryrow");
     const clearButton=entryRow.querySelector("[data-delete-row]");
@@ -685,6 +831,13 @@ view.addEventListener("input",event=>{
     document.querySelector("#taxResult").innerHTML=taxOutput();
   }
 });
+view.addEventListener("submit",event=>{
+  if(event.target.id!=="inviteForm") return;
+  event.preventDefault();
+  const email=view.querySelector("#inviteEmail").value.trim();
+  if(!/^\S+@\S+\.\S+$/.test(email)){ alert("이메일 주소를 확인해 주세요."); return; }
+  inviteAdmin(email);
+});
 view.addEventListener("change",event=>{
   const input=event.target;
   if(input.tagName!=="SELECT" || !input.dataset.tax) return;
@@ -716,6 +869,7 @@ const authModes = {
   login:{title:"로그인",hint:"가계부를 보려면 로그인하세요.",button:"로그인",email:true,password:true,toggle:"처음이신가요? 회원가입",next:"signup",forgot:true},
   signup:{title:"회원가입",hint:"이메일과 비밀번호(영문과 숫자를 섞어 8자 이상)로 가입하세요.",button:"가입하기",email:true,password:true,toggle:"이미 계정이 있나요? 로그인",next:"login",forgot:false},
   reset:{title:"비밀번호 재설정",hint:"가입한 이메일로 재설정 링크를 보내 드립니다.",button:"재설정 메일 보내기",email:true,password:false,toggle:"로그인으로 돌아가기",next:"login",forgot:false},
+  admin:{title:"관리자 로그인",hint:"관리자 권한이 있는 계정으로 로그인하세요.",button:"관리자 로그인",email:true,password:true,toggle:"일반 로그인으로 돌아가기",next:"login",forgot:true},
   newpass:{title:"새 비밀번호 설정",hint:"새 비밀번호를 입력하세요. (영문과 숫자를 섞어 8자 이상)",button:"비밀번호 변경",email:false,password:true,toggle:"",next:"login",forgot:false}
 };
 let authMode = "login";
@@ -728,6 +882,8 @@ function setAuthMode(mode, message = ""){
   document.querySelector("#emailField").hidden = !m.email;
   document.querySelector("#passwordField").hidden = !m.password;
   document.querySelector("#consentField").hidden = mode !== "signup";
+  document.querySelector("#authForm").classList.toggle("adminform", mode === "admin");
+  document.querySelector("#adminLogin").hidden = mode === "admin";
   authPassword.autocomplete = mode === "login" ? "current-password" : "new-password";
   authSubmit.textContent = m.button;
   toggleMode.textContent = m.toggle;
@@ -752,9 +908,11 @@ function koreanError(error){
 }
 toggleMode.addEventListener("click",()=>setAuthMode(authModes[authMode].next));
 forgot.addEventListener("click",()=>setAuthMode("reset"));
+document.querySelector("#adminLogin").addEventListener("click",()=>{ setAuthMode("admin"); authEmail.focus(); });
 authForm.addEventListener("submit",async event=>{
   event.preventDefault();
   signedOutNotice = "";
+  signedOutError = "";
   if(!db) return showAuthMessage("서버 연결 설정이 아직 끝나지 않았습니다.");
   const email = authEmail.value.trim();
   const password = authPassword.value;
@@ -766,7 +924,8 @@ authForm.addEventListener("submit",async event=>{
   authSubmit.disabled = true;
   showAuthMessage("처리 중…", true);
   try {
-    if(authMode === "login"){
+    if(authMode === "login" || authMode === "admin"){
+      try { sessionStorage.setItem(adminFlag, authMode === "admin" ? "1" : ""); } catch {}
       const {error} = await db.auth.signInWithPassword({email,password});
       if(error) throw error;
       showAuthMessage("");
@@ -796,8 +955,39 @@ authForm.addEventListener("submit",async event=>{
     authSubmit.disabled = false;
   }
 });
+function wantsAdmin(){
+  try { return sessionStorage.getItem(adminFlag) === "1"; } catch { return false; }
+}
+async function enterAdmin(account){
+  user = account;
+  showAuthMessage("관리자 권한을 확인하는 중…", true);
+  let role = null;
+  try { role = await adminCall("admin_role"); } catch { role = null; }
+  if(user?.id !== account.id) return;
+  if(role !== "master" && role !== "viewer"){
+    try { sessionStorage.removeItem(adminFlag); } catch {}
+    user = null;
+    signedOutNotice = "";
+    signedOutError = "관리자 권한이 없는 계정입니다. 일반 로그인을 이용해 주세요.";
+    await db.auth.signOut({scope:"local"});
+    leaveApp();
+    return;
+  }
+  adminRole = role;
+  authPassword.value = "";
+  showAuthMessage("");
+  document.querySelector("#accountEmail").textContent = account.email || "";
+  document.querySelector("#accountRole").textContent = roleName[role];
+  document.body.classList.remove("signed-out");
+  document.body.classList.add("admin-mode");
+  document.body.classList.toggle("role-master", role === "master");
+  tab = "members";
+  setStatus("관리자 모드");
+  render();
+}
 async function enterApp(account){
   if(user?.id === account.id) return;
+  if(wantsAdmin()) return enterAdmin(account);
   user = account;
   showAuthMessage("가계부를 불러오는 중…", true);
   const {data:row,error} = await db.from("ledgers").select("data").eq("user_id",account.id).maybeSingle();
@@ -823,15 +1013,24 @@ async function enterApp(account){
   if(!dirty) setStatus("클라우드에 저장됨");
 }
 let signedOutNotice = "";
+let signedOutError = "";
 function leaveApp(){
   user = null;
+  adminRole = null;
+  viewingMember = null;
+  adminCache.members = adminCache.admins = adminCache.logs = null;
+  memberFilter = "";
+  try { sessionStorage.removeItem(adminFlag); } catch {}
+  document.body.classList.remove("admin-mode","role-master","viewing-member");
+  document.querySelector("#accountRole").textContent = "";
   dirty = false;
   clearTimeout(saveTimer);
   data = normalize(null);
   view.innerHTML = "";
   document.body.classList.add("signed-out");
-  setAuthMode("login");
-  if(signedOutNotice) showAuthMessage(signedOutNotice, true);
+  setAuthMode(signedOutError ? "admin" : "login");
+  if(signedOutError) showAuthMessage(signedOutError);
+  else if(signedOutNotice) showAuthMessage(signedOutNotice, true);
 }
 document.querySelector("#logout").addEventListener("click",async()=>{
   if(dirty || saving){
