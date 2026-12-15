@@ -247,10 +247,8 @@ function baseSummary(y,m){
     if(amount) costItems.push({type,name,amount});
   };
   const payroll=payrollFor(y,m);
-  const rent=data.entries[key(y,m)]?.rent ?? "";
   addCost("직원 인건비","차인지급액",numeric(payroll.net));
   addCost("직원 인건비","사업주 부담 보험료 추정액",payrollAmounts(payroll).estimate);
-  addCost("임대료","월 임대료",numeric(rent));
   let recurringTotal = 0;
   let hasManual = false;
   for (const [type,{title,label}] of Object.entries(types)){
@@ -277,7 +275,7 @@ function baseSummary(y,m){
     hasManual = true;
   });
   const cost=costItems.reduce((sum,item)=>sum+item.amount,0);
-  hasManual ||= Boolean(payroll.gross || payroll.net || rent);
+  hasManual ||= Boolean(payroll.gross || payroll.net);
   return {...sums,cost,income:sums.sales-cost,recurringTotal,hasManual,costItems};
 }
 function annual(rows){
@@ -391,13 +389,6 @@ function assetPanel(){
     <div class="asset-summary" id="assetSummary" aria-live="polite">${assetSummary()}</div>
   </section>`;
 }
-function rentPanel(){
-  const rent=data.entries[key(year,month)]?.rent ?? "";
-  return `<section class="panel">
-    <div class="panelhead"><div><h3>임대료</h3><p class="hint">이번 달 임대료를 입력하세요. 이미 계좌이체 비용에 입력한 임대료는 한 곳에만 기록하세요.</p></div></div>
-    <div class="taxfields rent-field"><label>월 임대료<input data-rent inputmode="numeric" placeholder="0원" value="${fmt(rent)}"></label></div>
-  </section>`;
-}
 function entry(){
   const ledger=yearLedger(year);
   return heading(year+"년 "+month+"월 입력","항목명과 금액을 원 단위로 입력하세요.")+
@@ -409,7 +400,6 @@ function entry(){
     <section class="entry-section cost-section" aria-labelledby="costHeading">
       <h2 id="costHeading">비용 영역</h2>
       ${payrollPanel(ledger)}
-      ${rentPanel()}
       ${entryPanel("card")}
       ${entryPanel("transfer")}
       ${assetPanel()}
@@ -645,13 +635,6 @@ view.addEventListener("input",event=>{
     save();
     refreshEntryTotals();
     document.querySelector("#assetSummary").innerHTML=assetSummary();
-  }
-  if(input.hasAttribute("data-rent")){
-    const values=data.entries[key(year,month)] ??= {};
-    values.rent=digits(input.value);
-    input.value=fmt(values.rent);
-    save();
-    refreshEntryTotals();
   }
   if(input.dataset.payroll){
     const values=data.entries[key(year,month)] ??= {};
