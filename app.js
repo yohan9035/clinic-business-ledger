@@ -566,25 +566,66 @@ async function loadAdmin(kind){
   catch(error){ adminCache[kind]=[]; alert("목록을 불러오지 못했습니다. ("+error.message+")"); }
   if(tab===kind && !viewingMember) render();
 }
+let memberStatusFilter = "all";
+const statusName={pending:"승인 대기",approved:"승인",rejected:"반려",none:"정보 미제출"};
+const memberStatus=m=>m.status||"none";
 function memberRows(){
   const q=memberFilter.trim().toLowerCase();
-  const list=(adminCache.members||[]).filter(m=>!q || String(m.email).toLowerCase().includes(q));
-  if(!list.length) return `<tr><td colspan="6" class="empty">${q?"검색 결과가 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
-  return list.map(m=>`<tr>
-    <td class="emailcell">${safe(m.email)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}</td>
-    <td>${when(m.joined_at)}</td><td>${when(m.last_sign_in_at)}</td><td>${when(m.saved_at)}</td>
-    <td>${m.confirmed?"인증 완료":'<span class="muted">메일 미인증</span>'}</td>
-    <td class="actions"><button class="soft" data-view-member="${m.user_id}" data-email="${safe(m.email)}">보기</button>${adminRole==="master"?`<button class="soft" data-edit-member="${m.user_id}" data-email="${safe(m.email)}">편집</button>${m.admin_role?"":`<button class="soft delete-row" data-delete-member="${m.user_id}" data-email="${safe(m.email)}">탈퇴</button>`}`:""}</td>
-  </tr>`).join("");
+  const all=adminCache.members||[];
+  const bizCount={};
+  all.forEach(m=>{ if(m.business_number) bizCount[m.business_number]=(bizCount[m.business_number]||0)+1; });
+  const list=all.filter(m=>(memberStatusFilter==="all" || memberStatus(m)===memberStatusFilter) &&
+    (!q || [m.email,m.clinic_name,m.owner_name,m.business_number,m.phone].some(v=>String(v||"").toLowerCase().includes(q))));
+  if(!list.length) return `<tr><td colspan="6" class="empty">${q||memberStatusFilter!=="all"?"조건에 맞는 회원이 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
+  const master=adminRole==="master";
+  return list.map(m=>{
+    const st=memberStatus(m);
+    const review=master && m.status ? (st==="pending"
+      ? `<button class="primary small" data-review="approved" data-target="${m.user_id}">승인</button><button class="soft delete-row" data-review="rejected" data-target="${m.user_id}">반려</button>`
+      : st==="approved" ? `<button class="soft delete-row" data-review="rejected" data-target="${m.user_id}">승인 취소</button>`
+      : `<button class="primary small" data-review="approved" data-target="${m.user_id}">승인</button>`) : "";
+    return `<tr class="${st==="pending"?"pendingrow":""}">
+    <td class="emailcell">${safe(m.email)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}${m.confirmed?"":'<br><span class="muted">메일 미인증</span>'}</td>
+    <td>${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name)} 원장<br><span class="muted nowrap">${safe(m.phone||"")}</span>`:'<span class="muted">—</span>'}</td>
+    <td>${m.business_number?`${safe(m.business_number)}${bizCount[m.business_number]>1?' <span class="dupbadge">중복</span>':""}`:'<span class="muted">—</span>'}</td>
+    <td><span class="statusbadge ${st}">${statusName[st]}</span>${st==="rejected"&&m.reject_reason?`<br><span class="muted small">${safe(m.reject_reason)}</span>`:""}${m.submitted_at?`<br><span class="muted small">제출 ${when(m.submitted_at)}</span>`:""}</td>
+    <td><span class="muted small">가입 ${when(m.joined_at)}<br>로그인 ${when(m.last_sign_in_at)}</span></td>
+    <td class="actions"><div class="actionbtns">${review}<button class="soft" data-view-member="${m.user_id}" data-email="${safe(m.email)}">보기</button>${master?`<button class="soft" data-edit-member="${m.user_id}" data-email="${safe(m.email)}">편집</button>${m.admin_role?"":`<button class="soft delete-row" data-delete-member="${m.user_id}" data-email="${safe(m.email)}">탈퇴</button>`}`:""}</div></td>
+  </tr>`;}).join("");
+}
+function updatePendingBadge(){
+  const count=(adminCache.members||[]).filter(m=>m.status==="pending").length;
+  const button=document.querySelector('#adminNav [data-tab="members"]');
+  button.querySelector(".navcount")?.remove();
+  if(count) button.insertAdjacentHTML("beforeend",`<span class="navcount">${count}</span>`);
 }
 function membersPage(){
   if(!adminCache.members){ loadAdmin("members"); return heading("회원 목록","회원 목록을 불러오는 중입니다…"); }
-  const total=adminCache.members.length;
-  const confirmed=adminCache.members.filter(m=>m.confirmed).length;
-  return heading("회원 목록",`전체 ${total}명 · 메일 인증 ${confirmed}명`,'<button class="soft" data-refresh="members">새로고침</button>')+
-    `<section class="panel"><div class="panelhead"><label class="membersearch">이메일 검색<input type="search" data-member-search placeholder="이메일 일부를 입력하세요" value="${safe(memberFilter)}"></label></div>
-    <div class="scroll"><table class="admintable"><thead><tr><th>이메일</th><th>가입일</th><th>최근 로그인</th><th>마지막 저장</th><th>상태</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
-    <p class="hint">${adminRole==="master"?"보기: 읽기 전용으로 엽니다. 편집: 회원 가계부를 고칠 수 있습니다. 탈퇴: 계정과 가계부를 영구 삭제합니다.":"관리자 권한으로는 회원 가계부를 읽기 전용으로만 볼 수 있습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p></section>`;
+  updatePendingBadge();
+  const all=adminCache.members;
+  const count=key=>key==="all"?all.length:all.filter(m=>memberStatus(m)===key).length;
+  const chips=["all","pending","approved","rejected","none"].map(k=>`<button class="chip" data-member-filter="${k}" aria-pressed="${memberStatusFilter===k}">${k==="all"?"전체":statusName[k]} ${count(k)}</button>`).join("");
+  return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명`,'<button class="soft" data-refresh="members">새로고침</button>')+
+    `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div><label class="membersearch">검색<input type="search" data-member-search placeholder="이메일, 한의원, 원장, 사업자번호, 전화번호" value="${safe(memberFilter)}"></label></div>
+    <div class="scroll"><table class="admintable"><thead><tr><th>이메일</th><th>사업장 · 원장 · 전화</th><th>사업자등록번호</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
+    <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로만 볼 수 있습니다. 승인·반려는 마스터만 할 수 있습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
+    <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">중복</span> 표시가 붙습니다.</p></section>`;
+}
+async function reviewMember(target,decision){
+  const m=(adminCache.members||[]).find(x=>x.user_id===target);
+  if(!m) return;
+  const who=`${m.clinic_name} ${m.owner_name} 원장 (${m.email})`;
+  let reason=null;
+  if(decision==="approved"){
+    if(!confirm(`${who}\n사업자등록번호 ${m.business_number}\n\n승인하면 바로 택스차트를 이용할 수 있습니다. 승인할까요?`)) return;
+  } else {
+    reason=prompt(`${who}\n${m.status==="approved"?"승인을 취소하면 회원이 가계부를 이용할 수 없게 됩니다.":"반려합니다."}\n\n회원에게 보여 줄 사유를 적어 주세요. (비워 둬도 됩니다)`,"");
+    if(reason===null) return;
+  }
+  try { await adminCall("admin_review",{target,decision,reason}); }
+  catch(error){ alert("처리하지 못했습니다. ("+error.message+")"); return; }
+  adminCache.members=null; adminCache.logs=null;
+  render();
 }
 function adminsPage(){
   if(!adminCache.admins){ loadAdmin("admins"); return heading("관리자 관리","불러오는 중입니다…"); }
@@ -597,7 +638,7 @@ function adminsPage(){
     ${adminCache.admins.map(a=>`<tr><td class="emailcell">${safe(a.email)}</td><td><span class="rolebadge small">${roleName[a.role]||a.role}</span></td><td>${a.signed_up?"가입 완료":'<span class="muted">아직 가입 전</span>'}</td><td>${safe(a.invited_by||"—")}</td><td>${when(a.created_at)}</td><td>${a.role==="master"?"":`<button class="soft delete-row" data-remove-admin="${safe(a.email)}">해제</button>`}</td></tr>`).join("")}
     </tbody></table></div></section>`;
 }
-const actionName={view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제"};
+const actionName={view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
 function logsPage(){
   if(!adminCache.logs){ loadAdmin("logs"); return heading("관리 기록","불러오는 중입니다…"); }
   return heading("관리 기록","관리자가 회원 정보를 열람·편집·삭제한 기록입니다. (최근 200건)",'<button class="soft" data-refresh="logs">새로고침</button>')+
@@ -718,6 +759,8 @@ document.addEventListener("click",event=>{
   if(button.dataset.deleteMember) deleteMember(button.dataset.deleteMember,button.dataset.email);
   if(button.dataset.removeAdmin) removeAdmin(button.dataset.removeAdmin);
   if(button.hasAttribute("data-exit-member")) exitMember();
+  if(button.dataset.review) reviewMember(button.dataset.target,button.dataset.review);
+  if(button.dataset.memberFilter){ memberStatusFilter=button.dataset.memberFilter; render(); }
   if(button.dataset.addEntry) addEntrySlot(button.dataset.addEntry);
   if(button.dataset.costDetail) showCostDetails(+button.dataset.costDetail);
   if(button.hasAttribute("data-copy-payroll")) copyPreviousPayroll();
@@ -985,10 +1028,144 @@ async function enterAdmin(account){
   setStatus("관리자 모드");
   render();
 }
+// ---------- 가입 승인 대기 화면 ----------
+const gateCard = document.querySelector("#gateCard");
+let gateProfile = null;
+function formatBizNo(value){
+  const d=String(value||"").replace(/\D/g,"").slice(0,10);
+  return d.length>5 ? `${d.slice(0,3)}-${d.slice(3,5)}-${d.slice(5)}` : d.length>3 ? `${d.slice(0,3)}-${d.slice(3)}` : d;
+}
+// 국세청 사업자등록번호 검증 규칙 (가중치 1,3,7,1,3,7,1,3,5)
+function formatPhone(value){
+  const d=String(value||"").replace(/\D/g,"").slice(0,11);
+  if(d.startsWith("02")){
+    if(d.length<=2) return d;
+    if(d.length<=5) return `02-${d.slice(2)}`;
+    return `02-${d.slice(2,d.length-4)}-${d.slice(-4)}`;
+  }
+  if(d.length<=3) return d;
+  if(d.length<=7) return `${d.slice(0,3)}-${d.slice(3)}`;
+  return `${d.slice(0,3)}-${d.slice(3,d.length-4)}-${d.slice(-4)}`;
+}
+const validPhone=value=>/^0\d{8,10}$/.test(String(value).replace(/\D/g,""));
+function validBizNo(value){
+  const d=String(value).replace(/\D/g,"");
+  if(d.length!==10) return false;
+  const w=[1,3,7,1,3,7,1,3,5];
+  let sum=w.reduce((acc,weight,i)=>acc+weight*+d[i],0);
+  sum+=Math.floor(+d[8]*5/10);
+  return (10-sum%10)%10===+d[9];
+}
+const gateBrand='<div class="brand"><span class="brandmark"><img src="assets/taxdoctor-logo.jpg" alt="택스닥터 로고"></span><div><strong>택스차트</strong><small>사업자용 가계부</small></div></div>';
+function gateFooter(){
+  return `<div class="gatefoot"><span>${safe(user?.email||"")}</span><button type="button" class="linkbtn" data-gate="logout">로그아웃</button></div>
+    <p class="hint gatecontact">문의: 택스닥터 석혜승원장 <a href="tel:01039275196">010-3927-5196</a></p>`;
+}
+function showGate(account,profile,editing=false){
+  gateProfile=profile;
+  document.body.classList.remove("signed-out");
+  document.body.classList.add("gated");
+  if(profile?.status==="pending" && !editing){
+    gateCard.innerHTML=`${gateBrand}<h1>관리자 확인 중입니다</h1>
+      <p class="hint">제출하신 사업장 정보를 관리자가 확인하고 있습니다. 승인되면 바로 택스차트를 이용하실 수 있어요.</p>
+      <dl class="gateinfo"><div><dt>한의원 이름</dt><dd>${safe(profile.clinic_name)}</dd></div><div><dt>원장 이름</dt><dd>${safe(profile.owner_name)}</dd></div><div><dt>사업자등록번호</dt><dd>${safe(profile.business_number)}</dd></div><div><dt>전화번호</dt><dd>${safe(profile.phone||"")}</dd></div><div><dt>제출일</dt><dd>${when(profile.submitted_at)}</dd></div></dl>
+      <button class="primary" type="button" data-gate="recheck">승인 여부 확인</button>
+      <button class="soft" type="button" data-gate="edit">제출한 정보 수정</button>
+      <p id="gateMessage" class="auth-message" role="alert"></p>${gateFooter()}`;
+    return;
+  }
+  const rejected=profile?.status==="rejected" && !editing;
+  gateCard.innerHTML=`${gateBrand}<h1>사업장 정보 입력</h1>
+    <p class="hint">택스차트는 병·의원 원장님 전용 서비스입니다. 아래 정보를 입력해 주시면 관리자 확인 후 이용하실 수 있습니다.</p>
+    ${rejected?`<div class="rejectbox"><strong>제출하신 정보가 반려되었습니다.</strong>${profile.reject_reason?`<span>사유: ${safe(profile.reject_reason)}</span>`:""}<span>정보를 확인해 다시 제출해 주세요.</span></div>`:""}
+    <form id="profileForm" class="gateform" novalidate>
+      <label>한의원 이름<input id="pfClinic" maxlength="100" autocomplete="organization" placeholder="예: 행복한의원" value="${safe(profile?.clinic_name||"")}"></label>
+      <label>원장 이름<input id="pfOwner" maxlength="50" autocomplete="name" placeholder="예: 홍길동" value="${safe(profile?.owner_name||"")}"></label>
+      <label>사업자등록번호<input id="pfBizNo" inputmode="numeric" maxlength="12" placeholder="000-00-00000" value="${safe(profile?.business_number||"")}"></label>
+      <label>전화번호<input id="pfPhone" type="tel" inputmode="tel" maxlength="13" autocomplete="tel" placeholder="010-0000-0000" value="${safe(profile?.phone||"")}"></label>
+      <p id="gateMessage" class="auth-message" role="alert"></p>
+      <button class="primary" type="submit">제출하기</button>
+      ${editing?'<button class="soft" type="button" data-gate="cancel">수정 취소</button>':""}
+    </form>
+    <p class="hint">입력하신 정보는 원장님 확인 용도로만 사용됩니다. 자세한 내용은 <a href="privacy.html" target="_blank">개인정보 처리방침</a>을 확인하세요.</p>${gateFooter()}`;
+}
+function gateMessage(text,ok=false){
+  const box=gateCard.querySelector("#gateMessage");
+  if(box){ box.textContent=text; box.classList.toggle("ok",ok); }
+}
+async function fetchProfile(){
+  const {data:profile,error}=await db.from("profiles")
+    .select("clinic_name,owner_name,business_number,phone,status,reject_reason,submitted_at")
+    .eq("user_id",user.id).maybeSingle();
+  if(error) throw error;
+  return profile;
+}
+gateCard.addEventListener("input",event=>{
+  if(event.target.id==="pfBizNo") event.target.value=formatBizNo(event.target.value);
+  if(event.target.id==="pfPhone") event.target.value=formatPhone(event.target.value);
+});
+gateCard.addEventListener("submit",async event=>{
+  event.preventDefault();
+  const clinic=gateCard.querySelector("#pfClinic").value.trim();
+  const owner=gateCard.querySelector("#pfOwner").value.trim();
+  const bizno=gateCard.querySelector("#pfBizNo").value.trim();
+  const tel=gateCard.querySelector("#pfPhone").value.trim();
+  if(!clinic) return gateMessage("한의원 이름을 입력해 주세요.");
+  if(!owner) return gateMessage("원장 이름을 입력해 주세요.");
+  if(!validBizNo(bizno)) return gateMessage("사업자등록번호를 다시 확인해 주세요. (숫자 10자리)");
+  if(!validPhone(tel)) return gateMessage("전화번호를 다시 확인해 주세요. (예: 010-1234-5678)");
+  const button=event.target.querySelector('button[type="submit"]');
+  button.disabled=true;
+  gateMessage("제출하는 중…",true);
+  try {
+    const {error}=await db.rpc("submit_profile",{clinic,owner,bizno,tel});
+    if(error) throw error;
+    showGate(user,await fetchProfile());
+  } catch(error){
+    button.disabled=false;
+    gateMessage("제출하지 못했습니다. ("+error.message+")");
+  }
+});
+gateCard.addEventListener("click",async event=>{
+  const action=event.target.closest("[data-gate]")?.dataset.gate;
+  if(!action) return;
+  if(action==="logout"){ await db.auth.signOut(); leaveApp(); return; }
+  if(action==="edit"){ showGate(user,gateProfile,true); return; }
+  if(action==="cancel"){ showGate(user,gateProfile); return; }
+  if(action==="recheck"){
+    gateMessage("확인하는 중…",true);
+    try {
+      const profile=await fetchProfile();
+      if(profile?.status==="approved"){ await loadLedger(user); return; }
+      showGate(user,profile);
+      if(profile?.status==="pending") gateMessage("아직 확인 중입니다. 승인되면 바로 이용하실 수 있어요.",true);
+    } catch(error){ gateMessage("확인하지 못했습니다. ("+error.message+")"); }
+  }
+});
 async function enterApp(account){
   if(user?.id === account.id) return;
   if(wantsAdmin()) return enterAdmin(account);
   user = account;
+  showAuthMessage("회원 정보를 확인하는 중…", true);
+  const {data:profile,error:profileError} = await db.from("profiles")
+    .select("clinic_name,owner_name,business_number,phone,status,reject_reason,submitted_at")
+    .eq("user_id",account.id).maybeSingle();
+  if(user?.id !== account.id) return;
+  if(profileError){
+    user = null;
+    showAuthMessage("회원 정보를 불러오지 못했습니다. 잠시 후 다시 로그인해 주세요. (" + profileError.message + ")");
+    return;
+  }
+  if(profile?.status !== "approved"){
+    authPassword.value = "";
+    showAuthMessage("");
+    showGate(account,profile);
+    return;
+  }
+  await loadLedger(account);
+}
+async function loadLedger(account){
+  document.body.classList.remove("gated");
   showAuthMessage("가계부를 불러오는 중…", true);
   const {data:row,error} = await db.from("ledgers").select("data").eq("user_id",account.id).maybeSingle();
   if(user?.id !== account.id) return;
@@ -1020,8 +1197,9 @@ function leaveApp(){
   viewingMember = null;
   adminCache.members = adminCache.admins = adminCache.logs = null;
   memberFilter = "";
+  memberStatusFilter = "all";
   try { sessionStorage.removeItem(adminFlag); } catch {}
-  document.body.classList.remove("admin-mode","role-master","viewing-member");
+  document.body.classList.remove("admin-mode","role-master","viewing-member","gated");
   document.querySelector("#accountRole").textContent = "";
   dirty = false;
   clearTimeout(saveTimer);
