@@ -1712,7 +1712,7 @@ function validBizNo(value){
 const gateBrand='<div class="brand"><span class="brandmark"><img src="assets/taxdoctor-logo.jpg" alt="택스닥터 로고"></span><div><strong>택스차트</strong><small>기록하면 세금이 보이는 차트</small></div></div>';
 function gateFooter(){
   return `<div class="gatefoot"><span>${safe(user?.email||"")}</span><span><button type="button" class="linkbtn" data-gate="logout">로그아웃</button><button type="button" class="linkbtn withdraw" data-gate="withdraw">회원 탈퇴</button></span></div>
-    <p class="hint gatecontact">문의: 택스닥터 석혜승원장 <a href="tel:01039275196">010-3927-5196</a></p>`;
+    <a class="kakaobtn" href="https://pf.kakao.com/_LisPT/chat" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4C7 4 3 7.1 3 11c0 2.5 1.7 4.7 4.2 5.9l-.9 3.3c-.1.3.3.6.6.4l3.9-2.6c.4 0 .8.1 1.2.1 5 0 9-3.1 9-7S17 4 12 4z" fill="currentColor" stroke="none"/></svg>카카오톡으로 절세상담 · 문의하기</a><p class="hint gatecontact">문의: 택스닥터 석혜승원장 <a href="tel:01039275196">010-3927-5196</a></p>`;
 }
 function showGate(account,profile,editing=false){
   gateProfile=profile;

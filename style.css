@@ -61,3 +61,6 @@
 .authintro{background:#e9effb;border-radius:12px;padding:14px 16px;color:#1c2f96;line-height:1.55}.authintro strong{display:block;font-size:16px;letter-spacing:-.02em}.authintro p{margin-top:6px;font-size:13.5px;color:#33447f}
 .brand small{line-height:1.35}
 .brand small{word-break:keep-all}.sidebar .brand small{font-size:12px;letter-spacing:-.04em;white-space:nowrap}@media(max-width:1050px){.sidebar .brand small{white-space:normal}}@media(max-width:700px){.sidebar .brand small{white-space:nowrap}}
+.kakaobtn{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:10px;background:#FEE500;color:#191919;text-decoration:none;font-weight:700;font-size:13.5px;border-radius:9px;padding:10px 12px;grid-column:1/-1;white-space:nowrap}.kakaobtn:hover{background:#f5dc00}.kakaobtn svg{width:18px;height:18px;flex:none}.about.compact .kakaobtn{font-size:12.5px;padding:9px 8px;letter-spacing:-.03em}
+.about .kakaobtn,.gate .kakaobtn{color:#191919;text-decoration:none}.about .kakaobtn:hover{text-decoration:none}
+.about.compact .kakaobtn{white-space:normal;word-break:keep-all;text-align:center;line-height:1.35;margin-top:8px}
