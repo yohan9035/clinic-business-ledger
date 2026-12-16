@@ -122,6 +122,7 @@ create table if not exists public.profiles (
   owner_name text not null check (char_length(owner_name) between 1 and 50),
   business_number text not null check (business_number ~ '^[0-9]{3}-[0-9]{2}-[0-9]{5}$'),
   phone text not null check (phone ~ '^0[0-9]{1,2}-[0-9]{3,4}-[0-9]{4}$'),
+  opened_on date,
   status text not null default 'pending' check (status in ('pending','approved','rejected')),
   reject_reason text,
   submitted_at timestamptz not null default now(),
@@ -130,6 +131,8 @@ create table if not exists public.profiles (
 );
 -- 예전 버전에서 만든 표에 전화번호 칸이 없으면 추가
 alter table public.profiles add column if not exists phone text;
+-- 개업일(사업자등록증의 개업연월일) 칸
+alter table public.profiles add column if not exists opened_on date;
 alter table public.profiles enable row level security;
 revoke all on table public.profiles from anon, authenticated;
 grant select on table public.profiles to authenticated;
@@ -170,7 +173,8 @@ create policy "본인 가계부 수정" on public.ledgers
 
 -- 4. 회원이 사업장 정보 제출 (처음 제출 또는 반려 후 다시 제출)
 drop function if exists public.submit_profile(text, text, text);
-create or replace function public.submit_profile(clinic text, owner text, bizno text, tel text)
+drop function if exists public.submit_profile(text, text, text, text);
+create or replace function public.submit_profile(clinic text, owner text, bizno text, tel text, opened date)
 returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -195,6 +199,9 @@ begin
   if tel_digits !~ '^0[0-9]{8,10}$' then
     raise exception '전화번호를 확인해 주세요';
   end if;
+  if opened is null or opened < date '1950-01-01' or opened > (now() at time zone 'Asia/Seoul')::date then
+    raise exception '개업일을 확인해 주세요';
+  end if;
   if tel_digits like '02%' then
     tel_formatted := '02-' || substr(tel_digits, 3, char_length(tel_digits) - 6) || '-' || right(tel_digits, 4);
   else
@@ -204,18 +211,18 @@ begin
   if current_status = 'approved' then
     raise exception '이미 승인된 회원입니다';
   end if;
-  insert into public.profiles (user_id, clinic_name, owner_name, business_number, phone, status, reject_reason, submitted_at, reviewed_at, reviewed_by)
+  insert into public.profiles (user_id, clinic_name, owner_name, business_number, phone, opened_on, status, reject_reason, submitted_at, reviewed_at, reviewed_by)
   values (auth.uid(), trim(clinic), trim(owner),
           substr(digits, 1, 3) || '-' || substr(digits, 4, 2) || '-' || substr(digits, 6, 5),
-          tel_formatted, 'pending', null, now(), null, null)
+          tel_formatted, opened, 'pending', null, now(), null, null)
   on conflict (user_id) do update set
     clinic_name = excluded.clinic_name, owner_name = excluded.owner_name,
-    business_number = excluded.business_number, phone = excluded.phone, status = 'pending',
+    business_number = excluded.business_number, phone = excluded.phone, opened_on = excluded.opened_on, status = 'pending',
     reject_reason = null, submitted_at = now(), reviewed_at = null, reviewed_by = null;
 end;
 $$;
-revoke execute on function public.submit_profile(text, text, text, text) from public, anon;
-grant execute on function public.submit_profile(text, text, text, text) to authenticated;
+revoke execute on function public.submit_profile(text, text, text, text, date) from public, anon;
+grant execute on function public.submit_profile(text, text, text, text, date) to authenticated;
 
 -- 5. 마스터의 승인·반려 (기록 남김)
 create or replace function public.admin_review(target uuid, decision text, reason text default null)
@@ -246,13 +253,23 @@ $$;
 revoke execute on function public.admin_review(uuid, text, text) from public, anon;
 grant execute on function public.admin_review(uuid, text, text) to authenticated;
 
+-- 5-2. 담당 관리자 (회원마다 한 명, 관리자가 해제되면 자동으로 미지정)
+create table if not exists public.member_managers (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  manager_email text references public.admins(email) on delete set null,
+  updated_at timestamptz not null default now()
+);
+alter table public.member_managers enable row level security;
+revoke all on table public.member_managers from anon, authenticated;
+
 -- 6. 회원 목록에 사업장 정보 추가 (기존 함수를 바꿉니다)
 drop function if exists public.admin_list_members();
 create function public.admin_list_members()
 returns table (user_id uuid, email text, joined_at timestamptz, last_sign_in_at timestamptz,
                confirmed boolean, saved_at timestamptz, admin_role text,
                clinic_name text, owner_name text, business_number text, phone text,
-               status text, reject_reason text, submitted_at timestamptz, reviewed_at timestamptz)
+               status text, reject_reason text, submitted_at timestamptz, reviewed_at timestamptz,
+               opened_on date, manager_email text)
 language plpgsql security definer set search_path = ''
 as $$
 begin
@@ -261,11 +278,13 @@ begin
     select u.id, u.email::text, u.created_at, u.last_sign_in_at,
            u.email_confirmed_at is not null, l.updated_at, a.role,
            p.clinic_name, p.owner_name, p.business_number, p.phone,
-           p.status, p.reject_reason, p.submitted_at, p.reviewed_at
+           p.status, p.reject_reason, p.submitted_at, p.reviewed_at,
+           p.opened_on, mm.manager_email
     from auth.users u
     left join public.ledgers l on l.user_id = u.id
     left join public.admins a on a.email = lower(u.email)
     left join public.profiles p on p.user_id = u.id
+    left join public.member_managers mm on mm.user_id = u.id
     order by (p.status = 'pending') desc nulls last, u.created_at desc;
 end;
 $$;
@@ -421,6 +440,65 @@ grant execute on function public.admin_list_admins() to authenticated;
 grant execute on function public.admin_invite(text) to authenticated;
 grant execute on function public.admin_remove(text) to authenticated;
 grant execute on function public.admin_recent_logs() to authenticated;
+
+-- 담당 관리자 지정: 마스터는 누구든, 관리자는 자기 자신만 지정·해제 (기록 남김)
+create or replace function public.admin_assign(target uuid, manager text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('viewer');
+  my_role text := public.admin_role();
+  clean text := nullif(lower(trim(coalesce(manager, ''))), '');
+  current_manager text;
+  target_mail text;
+begin
+  select u.email into target_mail from auth.users u where u.id = target;
+  if target_mail is null then
+    raise exception '회원을 찾을 수 없습니다';
+  end if;
+  select mm.manager_email into current_manager from public.member_managers mm where mm.user_id = target;
+  if my_role <> 'master' and not (clean = me or (clean is null and current_manager = me)) then
+    raise exception '관리자는 자기 자신만 담당으로 지정하거나 해제할 수 있습니다' using errcode = '42501';
+  end if;
+  if clean is not null and not exists (select 1 from public.admins a where a.email = clean) then
+    raise exception '관리자로 등록된 이메일이 아닙니다';
+  end if;
+  if clean is null then
+    delete from public.member_managers mm where mm.user_id = target;
+  else
+    insert into public.member_managers (user_id, manager_email, updated_at) values (target, clean, now())
+    on conflict (user_id) do update set manager_email = excluded.manager_email, updated_at = now();
+  end if;
+  insert into public.admin_logs (admin_email, action, target_email)
+  values (me, case when clean is null then 'unassign' else 'assign' end, target_mail);
+end;
+$$;
+revoke execute on function public.admin_assign(uuid, text) from public, anon;
+grant execute on function public.admin_assign(uuid, text) to authenticated;
+
+-- 개업일 입력·수정 (마스터만, 이미 승인된 회원의 빈 개업일을 채울 때)
+create or replace function public.admin_set_opened(target uuid, opened date)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('master');
+  target_mail text;
+begin
+  if opened is not null and (opened < date '1950-01-01' or opened > (now() at time zone 'Asia/Seoul')::date) then
+    raise exception '개업일을 확인해 주세요';
+  end if;
+  select u.email into target_mail from auth.users u where u.id = target;
+  update public.profiles p set opened_on = opened where p.user_id = target;
+  if not found then
+    raise exception '제출된 사업장 정보가 없습니다';
+  end if;
+  insert into public.admin_logs (admin_email, action, target_email) values (me, 'opened', target_mail);
+end;
+$$;
+revoke execute on function public.admin_set_opened(uuid, date) from public, anon;
+grant execute on function public.admin_set_opened(uuid, date) to authenticated;
 
 -- ========== 5. 소득률 분석 ==========
 create or replace function public.admin_all_ledgers()
