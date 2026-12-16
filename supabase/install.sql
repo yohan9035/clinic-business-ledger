@@ -451,6 +451,44 @@ grant execute on function public.admin_invite(text) to authenticated;
 grant execute on function public.admin_remove(text) to authenticated;
 grant execute on function public.admin_recent_logs() to authenticated;
 
+-- 감가상각 리셋만 저장: 마스터 또는 그 회원의 담당 관리자 (다른 가계부 내용은 건드리지 않음)
+create or replace function public.admin_save_dep_resets(target uuid, resets jsonb)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('viewer');
+  target_mail text;
+begin
+  select u.email into target_mail from auth.users u where u.id = target;
+  if target_mail is null then
+    raise exception '회원을 찾을 수 없습니다';
+  end if;
+  if public.admin_role() <> 'master' and not exists (
+    select 1 from public.member_managers mm where mm.user_id = target and mm.manager_email = me
+  ) then
+    raise exception '담당 회원의 감가상각만 입력할 수 있습니다' using errcode = '42501';
+  end if;
+  if resets is null or jsonb_typeof(resets) <> 'object' then
+    raise exception '감가상각 리셋 형식이 올바르지 않습니다';
+  end if;
+  insert into public.ledgers (user_id, data, updated_at)
+    values (target, jsonb_build_object('depResets', resets), now())
+  on conflict (user_id) do update
+    set data = jsonb_set(coalesce(public.ledgers.data, '{}'::jsonb), '{depResets}', resets, true),
+        updated_at = now();
+  if not exists (
+    select 1 from public.admin_logs g
+    where g.admin_email = me and g.action = 'depreset' and g.target_email = target_mail
+      and g.at > now() - interval '10 minutes'
+  ) then
+    insert into public.admin_logs (admin_email, action, target_email) values (me, 'depreset', target_mail);
+  end if;
+end;
+$$;
+revoke execute on function public.admin_save_dep_resets(uuid, jsonb) from public, anon;
+grant execute on function public.admin_save_dep_resets(uuid, jsonb) to authenticated;
+
 -- 로그인한 관리자 본인 정보 (권한, 이름)
 create or replace function public.admin_me()
 returns table (email text, role text, name text)

@@ -62,7 +62,8 @@ async function flush(){
   const target = viewingMember?.id;
   let error;
   try {
-    if(target) ({error} = await db.rpc("admin_save_ledger",{target,payload:data}));
+    if(target && viewingMember?.depOnly) ({error} = await db.rpc("admin_save_dep_resets",{target,resets:data.depResets||{}}));
+    else if(target) ({error} = await db.rpc("admin_save_ledger",{target,payload:data}));
     else ({error} = await db.from("ledgers").upsert({user_id:owner,data,updated_at:new Date().toISOString()}));
   } catch(problem) { error = problem; }
   saving = false;
@@ -344,7 +345,7 @@ function allAssets(){
   }
   return found;
 }
-// ---------- 연초 감가상각 리셋 ----------
+// ---------- 감가상각 리셋 ----------
 // 어느 해 1월에 전년도 말 잔액(미상각잔액 합계)을 넣으면, 그해 이전에 산 자산의 자동 상각 대신
 // 그 잔액에 상각률을 곱한 한도액으로 1월부터 다시 상각한다. 다음 리셋 전까지 해마다 이어진다.
 function resetYears(){
@@ -537,16 +538,18 @@ function resetBox(){
   const lifeSelect=value=>`<select data-reset-field="life" aria-label="상각률">${[4,5,6].map(n=>`<option value="${n}" ${String(value??5)===String(n)?"selected":""}>내용연수 ${n}년 (상각률 ${(assetRates[n]*100).toFixed(1)}%)</option>`).join("")}</select>`;
   if(current && String(current.book??"")!==""){
     const amount=poolSchedule(year)[year]||0;
-    return `<div class="resetbox active"><div class="resethead"><strong>${year}년 연초 감가상각 리셋 적용 중</strong><button class="soft delete-row" data-cancel-reset>리셋 취소</button></div>
+    return `<div class="resetbox active"><div class="resethead"><strong>${year}년 감가상각 리셋 적용 중</strong><button class="soft delete-row" data-cancel-reset>리셋 취소</button></div>
       <div class="resetfields"><label>${year-1}년 말 감가상각 잔액<input data-reset-field="book" inputmode="numeric" value="${fmt(current.book)}"></label><label>상각률${lifeSelect(current.life)}</label></div>
       <p class="hint asset-plan" id="resetPlan">${resetPlanText(year)}</p>
-      <p class="resetguide">전년도에 감가상각비를 전액 경비처리 하지 않은 원장님들은 연말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하시면 됩니다.</p>
+      <p class="resetguide">전년도에 감가상각비를 전액 경비처리 하지 않은 원장님들은 연말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하시면 됩니다. 담당자가 직접 입력해 드릴 수도 있습니다.</p>
+      <p class="resetguide confirmnote">감가상각 잔액은 종합소득세 신고(5~6월) 이후에 확정되므로, 전년도 감가상각 사용 금액이 입력되면 올해 결과 값도 달라지게 됩니다.</p>
       <p class="hint">${year}년 이전에 산 자산의 자동 감가상각 대신 이 잔액으로 계산합니다. ${year}년에 새로 산 자산은 따로 상각됩니다. 다음 해에도 남은 잔액으로 이어지며, 다음 해 1월에 다시 리셋할 수 있습니다.</p></div>`;
   }
   const suggested=bookAtStart(year);
-  return `<div class="resetbox"><strong>연초 감가상각 리셋</strong>
+  return `<div class="resetbox"><strong>감가상각 리셋</strong>
     <p class="hint">전년도에 감가상각을 한도까지 하지 않았다면 자동 계산된 금액이 실제와 맞지 않습니다. <b>${year-1}년 말 감가상각 잔액</b>(미상각잔액 합계)을 넣고 리셋하면, ${year}년 이전에 산 자산의 자동 감가상각을 끄고 이 잔액에 상각률을 곱한 <b>최대 한도액</b>으로 1월부터 다시 상각합니다.</p>
-    <p class="resetguide">전년도에 감가상각비를 전액 경비처리 하지 않은 원장님들은 연말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하시면 됩니다.${year===CARRY_YEAR?"<br>택스차트를 처음 쓰시는 2026년에는 2025년 이전에 산 자산(장비·가구·인테리어 등)의 2025년 말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하세요.":""}</p>
+    <p class="resetguide">전년도에 감가상각비를 전액 경비처리 하지 않은 원장님들은 연말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하시면 됩니다.${year===CARRY_YEAR?"<br>택스차트를 처음 쓰시는 2026년에는 2025년 이전에 산 자산(장비·가구·인테리어 등)의 2025년 말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하세요.":""} 담당자가 직접 입력해 드릴 수도 있습니다.</p>
+    <p class="resetguide confirmnote">감가상각 잔액은 종합소득세 신고(5~6월) 이후에 확정되므로, 전년도 감가상각 사용 금액이 입력되면 올해 결과 값도 달라지게 됩니다.</p>
     <div class="resetfields"><label>${year-1}년 말 감가상각 잔액<input id="resetBook" inputmode="numeric" placeholder="0원"></label><label>상각률${lifeSelect(5)}</label><button class="primary" data-apply-reset>리셋하고 다시 계산</button></div>
     <p class="hint">참고: 지금 자동 계산 기준 ${year-1}년 말 잔액은 <b>${money(suggested)}</b>입니다. ${suggested?'<button class="linkbtn" data-fill-reset>이 금액 넣기</button>':""}</p></div>`;
 }
@@ -574,7 +577,7 @@ function assetPanel(){
     </div>`).join("")}
     <div class="asset-summary" id="assetSummary" aria-live="polite">${assetSummary()}</div>
     <div id="resetArea">${resetBox()}</div>
-    ${month!==1?`<p class="hint">${year===CARRY_YEAR?"2025년 이전에 산 자산이나 ":""}전년도 이전에 산 자산의 잔액은 <b>1월</b> 화면의 <b>연초 감가상각 리셋</b>에서 입력합니다.</p>`:""}
+    ${month!==1?`<p class="hint">${year===CARRY_YEAR?"2025년 이전에 산 자산이나 ":""}전년도 이전에 산 자산의 잔액은 <b>1월</b> 화면의 <b>감가상각 리셋</b>에서 입력합니다.</p>`:""}
   </section>`;
 }
 function entry(){
@@ -704,14 +707,16 @@ function render(){
   document.body.classList.toggle("show-year",tab==="analysis");
   view.innerHTML=({overview,entry,tax:taxPage,members:membersPage,analysis:analysisPage,admins:adminsPage,logs:logsPage})[tab]();
   if(viewingMember && !adminTabs.includes(tab)){
-    view.insertAdjacentHTML("afterbegin",`<div class="member-banner ${viewingMember.readOnly?"":"editing"}"><div><strong>${safe(viewingMember.email)}</strong> 회원의 가계부 · ${viewingMember.readOnly?"보기 전용":"편집 중 (바꾼 내용이 회원 가계부에 바로 저장됩니다)"}</div><button class="soft" data-exit-member>목록으로</button></div>`);
+    view.insertAdjacentHTML("afterbegin",`<div class="member-banner ${viewingMember.readOnly?"":"editing"}"><div><strong>${safe(viewingMember.email)}</strong> 회원의 가계부 · ${viewingMember.readOnly?"보기 전용":viewingMember.depOnly?"담당자 편집 (1월 화면의 <b>감가상각 리셋</b>만 바꿀 수 있고, 바로 저장됩니다)":"편집 중 (바꾼 내용이 회원 가계부에 바로 저장됩니다)"}</div><button class="soft" data-exit-member>목록으로</button></div>`);
     if(viewingMember.readOnly) lockView();
+    else if(viewingMember.depOnly) lockView(true);
   }
 }
 // Read-only member view: every field and every editing button is disabled.
-function lockView(){
-  view.querySelectorAll("input,select,textarea").forEach(el=>{el.disabled=true;});
-  view.querySelectorAll("[data-add-entry],[data-rec],[data-delete-row],[data-add-asset],[data-remove-asset],[data-apply-reset],[data-cancel-reset],[data-fill-reset],[data-copy-payroll],[data-clear-payroll],[data-add-item],[data-remove-item]").forEach(el=>{el.disabled=true;});
+function lockView(exceptReset=false){
+  const keep=el=>exceptReset && el.closest("#resetArea");
+  view.querySelectorAll("input,select,textarea").forEach(el=>{ if(!keep(el)) el.disabled=true; });
+  view.querySelectorAll("[data-add-entry],[data-rec],[data-delete-row],[data-add-asset],[data-remove-asset],[data-apply-reset],[data-cancel-reset],[data-fill-reset],[data-copy-payroll],[data-clear-payroll],[data-add-item],[data-remove-item]").forEach(el=>{ if(!keep(el)) el.disabled=true; });
 }
 // ---------- 관리자 화면 ----------
 const when=value=>value?new Date(value).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",year:"2-digit",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
@@ -811,7 +816,7 @@ function memberRows(){
     <td class="managercell">${managerCell(m)}</td>
     <td><span class="statusbadge ${st}">${statusName[st]}</span>${st==="rejected"&&m.reject_reason?`<br><span class="muted small">${safe(m.reject_reason)}</span>`:""}${m.submitted_at?`<br><span class="muted small">제출 ${when(m.submitted_at)}</span>`:""}</td>
     <td><span class="muted small">가입 ${when(m.joined_at)}<br>로그인 ${when(m.last_sign_in_at)}</span></td>
-    <td class="actions"><div class="actionbtns">${review}<button class="soft" data-view-member="${m.user_id}" data-email="${safe(memberLabel(m))}">보기</button>${master?`<button class="soft" data-edit-member="${m.user_id}" data-email="${safe(memberLabel(m))}">편집</button>${m.admin_role?"":`<button class="soft delete-row" data-delete-member="${m.user_id}" data-email="${safe(m.clinic_name||m.email)}" data-label="${safe(memberLabel(m))}">탈퇴</button>`}`:""}</div></td>
+    <td class="actions"><div class="actionbtns">${review}<button class="soft" data-view-member="${m.user_id}" data-email="${safe(memberLabel(m))}">보기</button>${!master&&m.manager_email===myEmail()&&m.clinic_name?`<button class="soft" data-edit-dep="${m.user_id}" data-email="${safe(memberLabel(m))}" title="담당 회원의 감가상각 리셋을 입력합니다">편집</button>`:""}${master?`<button class="soft" data-edit-member="${m.user_id}" data-email="${safe(memberLabel(m))}">편집</button>${m.admin_role?"":`<button class="soft delete-row" data-delete-member="${m.user_id}" data-email="${safe(m.clinic_name||m.email)}" data-label="${safe(memberLabel(m))}">탈퇴</button>`}`:""}</div></td>
   </tr>`;}).join("");
 }
 function updatePendingBadge(){
@@ -838,7 +843,7 @@ function membersPage(){
   return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명`,'<button class="soft" data-refresh="members">새로고침</button>')+
     `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="상호, 원장 이름" value="${safe(memberFilter)}"></label></div>
     <div class="scroll"><table class="admintable membertable"><thead><tr><th>상호 · 원장</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
-    <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로만 볼 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
+    <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로 볼 수 있습니다. 내가 담당하는 회원은 <b>편집</b> 버튼으로 감가상각 리셋(전년도 말 감가상각 잔액)을 입력할 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
     <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">중복</span> 표시가 붙습니다.</p></section>`;
 }
 async function reviewMember(target,decision){
@@ -862,13 +867,13 @@ function adminsPage(){
   return heading("관리자 관리","관리자를 초대하거나 해제합니다.")+
     `<section class="panel"><h2>관리자 초대</h2>
     <form class="inviteform" id="inviteForm"><input type="email" id="inviteEmail" placeholder="초대할 이메일 주소" required><button class="primary" type="submit">초대하기</button></form>
-    <p class="hint">초대한 관리자는 모든 회원의 가계부를 <b>읽기 전용</b>으로 볼 수 있습니다. 편집·탈퇴·관리자 초대는 마스터만 할 수 있습니다.</p>
+    <p class="hint">초대한 관리자는 모든 회원의 가계부를 <b>읽기 전용</b>으로 볼 수 있고, 자기가 담당하는 회원의 <b>감가상각 리셋</b>만 입력할 수 있습니다. 편집·탈퇴·관리자 초대는 마스터만 할 수 있습니다.</p>
     <p class="hint">초대받은 사람은 택스차트에 <b>같은 이메일로 회원가입</b>(이미 회원이면 생략)한 뒤, 로그인 화면 아래의 <b>관리자 로그인</b>으로 들어오면 됩니다. 초대 메일은 자동으로 가지 않으니 직접 알려 주세요.</p></section>
     <section class="panel"><h2>관리자 명단</h2><div class="scroll"><table class="admintable"><thead><tr><th>이름</th><th>이메일</th><th>권한</th><th>가입 여부</th><th>초대한 사람</th><th>등록일</th><th>관리</th></tr></thead><tbody>
     ${adminCache.admins.map(a=>`<tr><td>${a.name?safe(a.name):'<span class="muted">미입력</span>'}</td><td class="emailcell">${safe(a.email)}</td><td><span class="rolebadge small">${roleName[a.role]||a.role}</span></td><td>${a.signed_up?"가입 완료":'<span class="muted">아직 가입 전</span>'}</td><td>${safe(a.invited_by||"—")}</td><td>${when(a.created_at)}</td><td>${a.role==="master"?"":`<button class="soft delete-row" data-remove-admin="${safe(a.email)}">해제</button>`}</td></tr>`).join("")}
     </tbody></table></div></section>`;
 }
-const actionName={assign:"담당 지정",unassign:"담당 해제",opened:"개업일 수정",summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
+const actionName={depreset:"감가상각 리셋 입력",assign:"담당 지정",unassign:"담당 해제",opened:"개업일 수정",summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
 function logsPage(){
   if(!adminCache.logs){ loadAdmin("logs"); return heading("관리 기록","불러오는 중입니다…"); }
   return heading("관리 기록","관리자가 회원 정보를 열람·편집·삭제한 기록입니다. (최근 200건)",'<button class="soft" data-refresh="logs">새로고침</button>')+
@@ -953,18 +958,18 @@ function analysisPage(){
     <div class="scroll"><table class="admintable"><thead><tr><th>상호 · 원장</th><th class="num">입력 월</th><th class="num">매출</th><th class="num">비용</th><th class="num">소득</th><th class="num">소득률</th><th>가계부</th></tr></thead><tbody id="analysisRows">${analysisRows(list)}</tbody></table></div>
     <p class="hint">회원 가계부 화면과 같은 계산식(정기결제·인건비·사대보험·감가상각·원장 보험료 추정 포함)으로 계산합니다. 소득률 = 소득 ÷ 매출. 매출이 없는 회원은 소득률 조건을 넣으면 목록에서 빠집니다. 이 화면을 열면 관리 기록에 남습니다.</p></section>`;
 }
-async function openMember(id,email,readOnly){
+async function openMember(id,email,readOnly,depOnly=false){
   setStatus("회원 가계부를 여는 중…");
   try {
     const ledger=await adminCall("admin_get_ledger",{target:id});
     data=normalize(ledger);
     migrateCarry(data);
-    viewingMember={id,email,readOnly,back:adminTabs.includes(tab)?tab:"members"};
+    viewingMember={id,email,readOnly,depOnly,back:adminTabs.includes(tab)?tab:"members"};
     tab="entry";
-    month=currentMonth;
+    month=depOnly?1:currentMonth;
     render();
     window.scrollTo(0,0);
-    setStatus(readOnly?"보기 전용 · 저장되지 않음":"편집 중 · 회원 가계부에 저장");
+    setStatus(readOnly?"보기 전용 · 저장되지 않음":depOnly?"감가상각 리셋 편집 중":"편집 중 · 회원 가계부에 저장");
   } catch(error){
     setStatus("관리자 모드");
     alert("회원 가계부를 열지 못했습니다. ("+error.message+")");
@@ -1066,6 +1071,7 @@ document.addEventListener("click",event=>{
   if(button.dataset.refresh){ adminCache[button.dataset.refresh]=null; if(button.dataset.refresh==="members") adminCache.managers=null; render(); }
   if(button.dataset.viewMember) openMember(button.dataset.viewMember,button.dataset.email,true);
   if(button.dataset.editMember) openMember(button.dataset.editMember,button.dataset.email,false);
+  if(button.dataset.editDep) openMember(button.dataset.editDep,button.dataset.email,false,true);
   if(button.dataset.deleteMember) deleteMember(button.dataset.deleteMember,button.dataset.email,button.dataset.label);
   if(button.dataset.removeAdmin) removeAdmin(button.dataset.removeAdmin);
   if(button.hasAttribute("data-exit-member")) exitMember();
