@@ -255,7 +255,7 @@ function payrollPanel(ledger){
       ${input("gross","급여총합계 (세전)")}${input("net","차인지급액 (직원 실수령 합계)")}
     </div>
     <div class="highearner">
-      <label class="checkline"><input type="checkbox" data-payroll-high ${payroll.highOn==="1"?"checked":""}>월 ${pensionCap(month)/10000}만 원을 넘는 직원이 있다면 체크해 주세요</label>
+      <label class="checkline"><input type="checkbox" data-payroll-high ${payroll.highOn==="1"?"checked":""}>월급여가 ${pensionCap(month)/10000}만원을 넘는 직원이 있다면 체크해주세요</label>
       <div class="highfields" ${payroll.highOn==="1"?"":"hidden"}>
         <p class="hint">국민연금은 직원 1명당 <b>기준소득월액 상한</b>까지만 보험료를 냅니다. (2026년 6월까지 637만 원, 7월부터 659만 원) 페이닥터처럼 한 달 급여(세전)가 상한을 넘는 직원이 있으면 그 직원들의 <b>인원수</b>와 <b>급여총액 합계</b>를 넣어 주세요. 그 직원들은 상한액까지만 국민연금을 계산해 비용이 실제에 가깝게 잡힙니다.</p>
         <p class="hint">위의 <b>급여총합계</b>에는 이 직원들의 급여도 포함된 전체 금액을 그대로 두세요. 고용보험·산재보험은 상한이 없어 전체 급여로 계산합니다.</p>
