@@ -740,7 +740,7 @@ function openedCell(m){
   return `<strong>${n<1?"개업 예정":n+"년차"}</strong><br><span class="muted small nowrap">${safe(String(m.opened_on).replace(/-/g,"."))} 개업</span> ${fix}`;
 }
 let managerFilter="all";
-// 회원 표시 이름: 한의원 · 원장 (정보 미제출이면 이메일)
+// 회원 표시 이름: 상호 · 원장 (정보 미제출이면 이메일)
 const adminNameOf=email=>(adminCache.managers||[]).find(a=>a.email===String(email||"").toLowerCase())?.name||"";
 const memberLabel=m=>m.clinic_name?`${m.clinic_name} ${m.owner_name||""} 원장`.trim():(m.admin_role&&adminNameOf(m.email))||(m.email||"");
 const memberMatches=(m,q)=>!q||[m.clinic_name,m.owner_name].some(v=>String(v||"").toLowerCase().replace(/\s/g,"").includes(q.replace(/\s/g,"")));
@@ -836,8 +836,8 @@ function membersPage(){
     ${managers.filter(e=>e!==myEmail()).map(e=>`<option value="${safe(e)}" ${managerFilter===e?"selected":""}>${safe(all.find(m=>m.manager_email===e)?.manager_name||e)} (${all.filter(m=>m.manager_email===e).length}명)</option>`).join("")}
   </select></label>`;
   return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명`,'<button class="soft" data-refresh="members">새로고침</button>')+
-    `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="한의원 이름, 원장 이름" value="${safe(memberFilter)}"></label></div>
-    <div class="scroll"><table class="admintable membertable"><thead><tr><th>한의원 · 원장</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
+    `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="상호, 원장 이름" value="${safe(memberFilter)}"></label></div>
+    <div class="scroll"><table class="admintable membertable"><thead><tr><th>상호 · 원장</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
     <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로만 볼 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
     <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">중복</span> 표시가 붙습니다.</p></section>`;
 }
@@ -946,11 +946,11 @@ function analysisPage(){
       <label>계산 기준${sel("basis",[["entered","입력한 금액 (현재까지)"],["projection","연말 예상 (미입력 월 평균)"]])}</label>
       <label>소득률<span class="rangeinputs"><input data-analysis="min" inputmode="decimal" placeholder="예: 40" value="${safe(analysisState.min)}"><span>% 이상</span><input data-analysis="max" inputmode="decimal" placeholder="" value="${safe(analysisState.max)}"><span>% 이하</span></span></label>
       <label>정렬${sel("sort",[["rate","소득률 높은 순"],["rateAsc","소득률 낮은 순"],["sales","매출 많은 순"],["income","소득 많은 순"]])}</label>
-      <label>검색<input type="search" data-analysis="q" placeholder="한의원 이름, 원장 이름" value="${safe(analysisState.q)}"></label>
+      <label>검색<input type="search" data-analysis="q" placeholder="상호, 원장 이름" value="${safe(analysisState.q)}"></label>
       <label class="checkline"><input type="checkbox" data-analysis="approvedOnly" ${analysisState.approvedOnly?"checked":""}>승인된 회원만</label>
     </div>
     <p class="analysissummary" id="analysisSummary">${analysisSummary(list)}</p>
-    <div class="scroll"><table class="admintable"><thead><tr><th>한의원 · 원장</th><th class="num">입력 월</th><th class="num">매출</th><th class="num">비용</th><th class="num">소득</th><th class="num">소득률</th><th>가계부</th></tr></thead><tbody id="analysisRows">${analysisRows(list)}</tbody></table></div>
+    <div class="scroll"><table class="admintable"><thead><tr><th>상호 · 원장</th><th class="num">입력 월</th><th class="num">매출</th><th class="num">비용</th><th class="num">소득</th><th class="num">소득률</th><th>가계부</th></tr></thead><tbody id="analysisRows">${analysisRows(list)}</tbody></table></div>
     <p class="hint">회원 가계부 화면과 같은 계산식(정기결제·인건비·사대보험·감가상각·원장 보험료 추정 포함)으로 계산합니다. 소득률 = 소득 ÷ 매출. 매출이 없는 회원은 소득률 조건을 넣으면 목록에서 빠집니다. 이 화면을 열면 관리 기록에 남습니다.</p></section>`;
 }
 async function openMember(id,email,readOnly){
@@ -988,10 +988,10 @@ async function exitMember(nextTab=viewingMember?.back||"members"){
 }
 async function deleteMember(id,confirmText,label){
   const byEmail=confirmText.includes("@");
-  const what=byEmail?"회원 이메일":"한의원 이름";
-  const answer=prompt(`${label||confirmText} 회원을 탈퇴시키면 계정과 가계부가 영구 삭제되며 되돌릴 수 없습니다.\n계속하려면 ${what}(${confirmText})을 그대로 입력하세요.`);
+  const what=byEmail?"회원 이메일":"상호";
+  const answer=prompt(`${label||confirmText} 회원을 탈퇴시키면 계정과 가계부가 영구 삭제되며 되돌릴 수 없습니다.\n계속하려면 ${what}(${confirmText})${byEmail?"을":"를"} 그대로 입력하세요.`);
   if(answer===null) return;
-  if(answer.trim().toLowerCase()!==confirmText.trim().toLowerCase()){ alert(`${what}이 일치하지 않아 취소했습니다.`); return; }
+  if(answer.trim().toLowerCase()!==confirmText.trim().toLowerCase()){ alert(`${what}${byEmail?"이":"가"} 일치하지 않아 취소했습니다.`); return; }
   try { await adminCall("admin_delete_member",{target:id}); alert(`${label||confirmText} 회원을 탈퇴 처리했습니다.`); }
   catch(error){ alert("탈퇴 처리에 실패했습니다. ("+error.message+")"); }
   adminCache.members=null; adminCache.logs=null;
@@ -1561,7 +1561,7 @@ function showGate(account,profile,editing=false){
   if(profile?.status==="pending" && !editing){
     gateCard.innerHTML=`${gateBrand}<h1>관리자 확인 중입니다</h1>
       <p class="hint">제출하신 사업장 정보를 관리자가 확인하고 있습니다. 승인되면 바로 택스차트를 이용하실 수 있어요.</p>
-      <dl class="gateinfo"><div><dt>한의원 이름</dt><dd>${safe(profile.clinic_name)}</dd></div><div><dt>원장 이름</dt><dd>${safe(profile.owner_name)}</dd></div><div><dt>사업자등록번호</dt><dd>${safe(profile.business_number)}</dd></div><div><dt>전화번호</dt><dd>${safe(profile.phone||"")}</dd></div><div><dt>개업일</dt><dd>${safe(String(profile.opened_on||"").replace(/-/g,"."))}</dd></div><div><dt>제출일</dt><dd>${when(profile.submitted_at)}</dd></div></dl>
+      <dl class="gateinfo"><div><dt>상호</dt><dd>${safe(profile.clinic_name)}</dd></div><div><dt>원장 이름</dt><dd>${safe(profile.owner_name)}</dd></div><div><dt>사업자등록번호</dt><dd>${safe(profile.business_number)}</dd></div><div><dt>전화번호</dt><dd>${safe(profile.phone||"")}</dd></div><div><dt>개업일</dt><dd>${safe(String(profile.opened_on||"").replace(/-/g,"."))}</dd></div><div><dt>제출일</dt><dd>${when(profile.submitted_at)}</dd></div></dl>
       <button class="primary" type="button" data-gate="recheck">승인 여부 확인</button>
       <button class="soft" type="button" data-gate="edit">제출한 정보 수정</button>
       <p id="gateMessage" class="auth-message" role="alert"></p>${gateFooter()}`;
@@ -1569,10 +1569,10 @@ function showGate(account,profile,editing=false){
   }
   const rejected=profile?.status==="rejected" && !editing;
   gateCard.innerHTML=`${gateBrand}<h1>사업장 정보 입력</h1>
-    <p class="hint">택스차트는 병·의원 원장님 전용 서비스입니다. 아래 정보를 입력해 주시면 관리자 확인 후 이용하실 수 있습니다.</p>
+    <p class="hint">택스차트는 병·의원, 한의원 원장님 전용 서비스입니다. 아래 정보를 입력해 주시면 관리자 확인 후 이용하실 수 있습니다.</p>
     ${rejected?`<div class="rejectbox"><strong>제출하신 정보가 반려되었습니다.</strong>${profile.reject_reason?`<span>사유: ${safe(profile.reject_reason)}</span>`:""}<span>정보를 확인해 다시 제출해 주세요.</span></div>`:""}
     <form id="profileForm" class="gateform" novalidate>
-      <label>한의원 이름<input id="pfClinic" maxlength="100" autocomplete="organization" placeholder="예: 행복한의원" value="${safe(profile?.clinic_name||"")}"></label>
+      <label>상호<input id="pfClinic" maxlength="100" autocomplete="organization" placeholder="예: 행복한의원" value="${safe(profile?.clinic_name||"")}"></label>
       <label>원장 이름<input id="pfOwner" maxlength="50" autocomplete="name" placeholder="예: 홍길동" value="${safe(profile?.owner_name||"")}"></label>
       <label>사업자등록번호<input id="pfBizNo" inputmode="numeric" maxlength="12" placeholder="000-00-00000" value="${safe(profile?.business_number||"")}"></label>
       <label>개업일 <span class="labelhint">사업자등록증의 개업연월일</span><input id="pfOpened" type="date" min="1950-01-01" max="${todayIso()}" value="${safe(profile?.opened_on||"")}" aria-describedby="pfOpenedHelp"><small id="pfOpenedHelp" class="fieldhelp">하단의 사업자등록증 발급일이 아닙니다. 상단의 개업연월일을 입력해주세요.</small></label>
@@ -1606,7 +1606,7 @@ gateCard.addEventListener("submit",async event=>{
   const bizno=gateCard.querySelector("#pfBizNo").value.trim();
   const tel=gateCard.querySelector("#pfPhone").value.trim();
   const opened=gateCard.querySelector("#pfOpened").value;
-  if(!clinic) return gateMessage("한의원 이름을 입력해 주세요.");
+  if(!clinic) return gateMessage("상호를 입력해 주세요.");
   if(!owner) return gateMessage("원장 이름을 입력해 주세요.");
   if(!validBizNo(bizno)) return gateMessage("사업자등록번호를 다시 확인해 주세요. (숫자 10자리)");
   if(!/^\d{4}-\d{2}-\d{2}$/.test(opened) || opened>todayIso() || opened<"1950-01-01") return gateMessage("개업일을 입력해 주세요. (사업자등록증의 개업연월일)");

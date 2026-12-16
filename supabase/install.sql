@@ -189,7 +189,7 @@ begin
     raise exception '로그인이 필요합니다';
   end if;
   if char_length(trim(coalesce(clinic, ''))) = 0 or char_length(trim(clinic)) > 100 then
-    raise exception '한의원 이름을 확인해 주세요';
+    raise exception '상호를 확인해 주세요';
   end if;
   if char_length(trim(coalesce(owner, ''))) = 0 or char_length(trim(owner)) > 50 then
     raise exception '원장 이름을 확인해 주세요';
