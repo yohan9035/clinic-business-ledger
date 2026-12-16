@@ -25,6 +25,7 @@ create table if not exists public.active_sessions (
   session_id text not null,
   updated_at timestamptz not null default now()
 );
+alter table public.active_sessions add column if not exists last_seen timestamptz not null default now();
 alter table public.active_sessions enable row level security;
 revoke all on table public.active_sessions from anon, authenticated;
 
@@ -76,17 +77,52 @@ language plpgsql security definer set search_path = ''
 as $$
 declare
   sid text := auth.jwt() ->> 'session_id';
+  partner_name text;
 begin
   if auth.uid() is null or sid is null then
     raise exception '로그인이 필요합니다';
   end if;
-  insert into public.active_sessions (user_id, session_id, updated_at) values (auth.uid(), sid, now())
-  on conflict (user_id) do update set session_id = excluded.session_id, updated_at = now();
+  -- 공동명의: 상대 원장이 최근 3분 안에 사용 중이면 로그인을 막습니다 (한 번에 한 분만)
+  select coalesce(nullif(op.owner_name, ''), '공동명의') into partner_name
+    from public.partners me
+    join public.partners o on o.ledger_owner = me.ledger_owner and o.user_id <> me.user_id
+    join public.active_sessions s on s.user_id = o.user_id
+    left join public.profiles op on op.user_id = o.user_id
+    where me.user_id = auth.uid() and s.session_id <> 'released' and s.last_seen > now() - interval '3 minutes';
+  if partner_name is not null then
+    raise exception '공동명의 % 원장님이 지금 사용 중입니다', partner_name using errcode = 'P0001', hint = 'partner_active';
+  end if;
+  -- 상대 원장의 이전 로그인은 끊습니다 (열어 둔 창에서 저장되지 않게)
+  update public.active_sessions s set session_id = 'released'
+    where s.user_id in (select o.user_id from public.partners me join public.partners o on o.ledger_owner = me.ledger_owner and o.user_id <> me.user_id where me.user_id = auth.uid());
+  insert into public.active_sessions (user_id, session_id, updated_at, last_seen) values (auth.uid(), sid, now(), now())
+  on conflict (user_id) do update set session_id = excluded.session_id, updated_at = now(), last_seen = now();
   perform public.track_usage(auth.uid(), 'login');
 end;
 $$;
 revoke execute on function public.claim_session() from public, anon;
 grant execute on function public.claim_session() to authenticated;
+
+-- 사용 중 표시 (화면이 1분마다 보냄) / 로그아웃 때 비우기
+create or replace function public.session_heartbeat()
+returns void
+language sql security definer set search_path = ''
+as $$
+  update public.active_sessions s set last_seen = now()
+  where s.user_id = auth.uid() and s.session_id = (auth.jwt() ->> 'session_id')
+$$;
+revoke execute on function public.session_heartbeat() from public, anon;
+grant execute on function public.session_heartbeat() to authenticated;
+
+create or replace function public.release_session()
+returns void
+language sql security definer set search_path = ''
+as $$
+  update public.active_sessions s set last_seen = now() - interval '1 day'
+  where s.user_id = auth.uid() and s.session_id = (auth.jwt() ->> 'session_id')
+$$;
+revoke execute on function public.release_session() from public, anon;
+grant execute on function public.release_session() to authenticated;
 
 -- 회원 본인이 가계부를 저장할 때만 입력 횟수로 셉니다 (관리자 편집은 제외)
 create or replace function public.ledgers_track_save()
@@ -94,8 +130,9 @@ returns trigger
 language plpgsql security definer set search_path = ''
 as $$
 begin
-  if auth.uid() = new.user_id and (tg_op = 'INSERT' or new.data is distinct from old.data) then
-    perform public.track_usage(new.user_id, 'save');
+  if auth.uid() is not null and public.my_ledger_owner() = new.user_id
+     and (tg_op = 'INSERT' or new.data is distinct from old.data) then
+    perform public.track_usage(auth.uid(), 'save');
   end if;
   return new;
 end;
@@ -201,22 +238,51 @@ $$;
 revoke execute on function public.is_approved() from public, anon;
 grant execute on function public.is_approved() to authenticated;
 
--- 3. 가계부 보안 규칙: 본인 + 승인된 회원만
+-- 공동명의(공동사업) 연결: 원장 2명이 대표 장부(ledger_owner) 하나를 함께 씁니다. 관리자만 연결합니다.
+create table if not exists public.partners (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  ledger_owner uuid not null references auth.users(id) on delete cascade,
+  share numeric(5,2) not null check (share > 0 and share < 100),
+  linked_at timestamptz not null default now()
+);
+alter table public.partners enable row level security;
+revoke all on table public.partners from anon, authenticated;
+
+-- 내가 쓰는 장부의 주인 (공동명의면 대표 장부, 아니면 나)
+create or replace function public.my_ledger_owner()
+returns uuid
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce((select p.ledger_owner from public.partners p where p.user_id = auth.uid()), auth.uid())
+$$;
+revoke execute on function public.my_ledger_owner() from public, anon;
+grant execute on function public.my_ledger_owner() to authenticated;
+
+-- 회원 → 그 회원이 쓰는 장부 주인
+create or replace function public.ledger_owner_of(member uuid)
+returns uuid
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce((select p.ledger_owner from public.partners p where p.user_id = member), member)
+$$;
+revoke execute on function public.ledger_owner_of(uuid) from public, anon, authenticated;
+
+-- 3. 가계부 보안 규칙: 본인(또는 공동명의 대표 장부) + 승인된 회원만
 drop policy if exists "본인 가계부 읽기" on public.ledgers;
 create policy "본인 가계부 읽기" on public.ledgers
   for select to authenticated
-  using ((select auth.uid()) = user_id and (select public.is_approved()) and (select public.is_current_session()));
+  using (user_id = (select public.my_ledger_owner()) and (select public.is_approved()) and (select public.is_current_session()));
 
 drop policy if exists "본인 가계부 만들기" on public.ledgers;
 create policy "본인 가계부 만들기" on public.ledgers
   for insert to authenticated
-  with check ((select auth.uid()) = user_id and (select public.is_approved()) and (select public.is_current_session()));
+  with check (user_id = (select public.my_ledger_owner()) and (select public.is_approved()) and (select public.is_current_session()));
 
 drop policy if exists "본인 가계부 수정" on public.ledgers;
 create policy "본인 가계부 수정" on public.ledgers
   for update to authenticated
-  using ((select auth.uid()) = user_id and (select public.is_approved()) and (select public.is_current_session()))
-  with check ((select auth.uid()) = user_id and (select public.is_approved()) and (select public.is_current_session()));
+  using (user_id = (select public.my_ledger_owner()) and (select public.is_approved()) and (select public.is_current_session()))
+  with check (user_id = (select public.my_ledger_owner()) and (select public.is_approved()) and (select public.is_current_session()));
 
 -- 4. 회원이 사업장 정보 제출 (처음 제출 또는 반려 후 다시 제출)
 drop function if exists public.submit_profile(text, text, text);
@@ -316,7 +382,8 @@ returns table (user_id uuid, email text, joined_at timestamptz, last_sign_in_at 
                confirmed boolean, saved_at timestamptz, admin_role text,
                clinic_name text, owner_name text, business_number text, phone text,
                status text, reject_reason text, submitted_at timestamptz, reviewed_at timestamptz,
-               opened_on date, manager_email text, manager_name text, last_input_on date, last_login_on date)
+               opened_on date, manager_email text, manager_name text, last_input_on date, last_login_on date,
+               joint_owner uuid, joint_share numeric)
 language plpgsql security definer set search_path = ''
 as $$
 begin
@@ -328,8 +395,10 @@ begin
            p.status, p.reject_reason, p.submitted_at, p.reviewed_at,
            p.opened_on, mm.manager_email, ma.name,
            (select max(ud.day) from public.usage_daily ud where ud.user_id = u.id and ud.saves > 0),
-           (select max(ud.day) from public.usage_daily ud where ud.user_id = u.id and ud.logins > 0)
+           (select max(ud.day) from public.usage_daily ud where ud.user_id = u.id and ud.logins > 0),
+           pt.ledger_owner, pt.share
     from auth.users u
+    left join public.partners pt on pt.user_id = u.id
     left join public.ledgers l on l.user_id = u.id
     left join public.admins a on a.email = lower(u.email)
     left join public.profiles p on p.user_id = u.id
@@ -341,6 +410,183 @@ $$;
 revoke execute on function public.admin_list_members() from public, anon;
 grant execute on function public.admin_list_members() to authenticated;
 
+-- ========== 공동명의 장부 ==========
+-- 공동명의 정보 (화면 계산용): 대표 장부, 내 지분, 상대 지분·이름
+create or replace function public.joint_info(member uuid)
+returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  select jsonb_build_object('_joint', jsonb_build_object(
+           'owner', me.ledger_owner, 'member', me.user_id, 'isOwner', me.user_id = me.ledger_owner,
+           'myShare', me.share, 'otherShare', o.share,
+           'partnerId', o.user_id, 'partnerName', coalesce(op.owner_name, '')))
+  from public.partners me
+  join public.partners o on o.ledger_owner = me.ledger_owner and o.user_id <> me.user_id
+  left join public.profiles op on op.user_id = o.user_id
+  where me.user_id = member
+$$;
+revoke execute on function public.joint_info(uuid) from public, anon, authenticated;
+
+-- 로그인한 원장의 공동명의 정보
+create or replace function public.my_joint()
+returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if auth.uid() is null then return null; end if;
+  return public.joint_info(auth.uid()) -> '_joint';
+end;
+$$;
+revoke execute on function public.my_joint() from public, anon;
+grant execute on function public.my_joint() to authenticated;
+
+-- 공동 장부 저장: 마지막으로 불러온 뒤 상대 원장이 바꿨으면 저장하지 않고 최신 장부를 돌려줍니다 (화면에서 합쳐서 다시 저장)
+create or replace function public.save_joint_ledger(payload jsonb, base timestamptz)
+returns table (ok boolean, data jsonb, updated_at timestamptz)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  owner uuid := public.my_ledger_owner();
+  cur_data jsonb;
+  cur_at timestamptz;
+begin
+  if auth.uid() is null or not public.is_approved() or not public.is_current_session() then
+    raise exception '저장 권한이 없습니다' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.partners p where p.user_id = auth.uid()) then
+    raise exception '공동명의 장부가 아닙니다' using errcode = '42501';
+  end if;
+  if jsonb_typeof(payload) <> 'object' then
+    raise exception '장부 형식이 올바르지 않습니다';
+  end if;
+  select l.data, l.updated_at into cur_data, cur_at from public.ledgers l where l.user_id = owner for update;
+  if cur_at is not null and base is distinct from cur_at then
+    return query select false, cur_data, cur_at;
+    return;
+  end if;
+  insert into public.ledgers (user_id, data, updated_at) values (owner, payload - '_joint', now())
+  on conflict (user_id) do update set data = excluded.data, updated_at = excluded.updated_at;
+  return query select true, null::jsonb, l.updated_at from public.ledgers l where l.user_id = owner;
+end;
+$$;
+revoke execute on function public.save_joint_ledger(jsonb, timestamptz) from public, anon;
+grant execute on function public.save_joint_ledger(jsonb, timestamptz) to authenticated;
+
+-- 공동명의 풀기 (해제·탈퇴 때): 두 원장 모두에게 현재 공동 장부를 복사하고, 개인 세금 설정을 각자 돌려줍니다
+create or replace function public.partners_split(member uuid)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  owner uuid;
+  shared jsonb;
+  r record;
+begin
+  select p.ledger_owner into owner from public.partners p where p.user_id = member;
+  if owner is null then return; end if;
+  select coalesce(l.data, '{}'::jsonb) into shared from public.ledgers l where l.user_id = owner;
+  shared := coalesce(shared, '{}'::jsonb);
+  for r in select p.user_id from public.partners p where p.ledger_owner = owner loop
+    insert into public.ledgers (user_id, data, updated_at)
+      values (r.user_id, (shared - 'taxBy') || jsonb_build_object('tax', coalesce(shared -> 'taxBy' -> (r.user_id::text), shared -> 'tax', '{}'::jsonb)), now())
+    on conflict (user_id) do update set data = excluded.data, updated_at = now();
+  end loop;
+  delete from public.partners p where p.ledger_owner = owner;
+end;
+$$;
+revoke execute on function public.partners_split(uuid) from public, anon, authenticated;
+
+-- 관리자: 같은 사업자번호 원장 두 명을 공동명의로 연결 (마스터만)
+create or replace function public.admin_link_partners(member_a uuid, member_b uuid, keep uuid, keep_share numeric)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('master');
+  other uuid;
+  biz_a text; biz_b text;
+  keep_data jsonb; other_data jsonb;
+begin
+  if member_a is null or member_b is null or member_a = member_b then
+    raise exception '서로 다른 두 회원을 골라 주세요';
+  end if;
+  if keep is distinct from member_a and keep is distinct from member_b then
+    raise exception '공동 장부로 쓸 원장을 골라 주세요';
+  end if;
+  if keep_share is null or keep_share <= 0 or keep_share >= 100 then
+    raise exception '손익분배비율은 0보다 크고 100보다 작아야 합니다';
+  end if;
+  other := case when keep = member_a then member_b else member_a end;
+  select regexp_replace(coalesce(p.business_number, ''), '[^0-9]', '', 'g') into biz_a from public.profiles p where p.user_id = member_a;
+  select regexp_replace(coalesce(p.business_number, ''), '[^0-9]', '', 'g') into biz_b from public.profiles p where p.user_id = member_b;
+  if coalesce(biz_a, '') = '' or biz_a is distinct from biz_b then
+    raise exception '사업자등록번호가 같은 회원만 연결할 수 있습니다';
+  end if;
+  if (select count(*) from public.profiles p where p.user_id in (member_a, member_b) and p.status = 'approved') < 2 then
+    raise exception '두 원장님 모두 가입 승인된 뒤에 연결할 수 있습니다';
+  end if;
+  if exists (select 1 from public.partners p where p.user_id in (member_a, member_b) or p.ledger_owner in (member_a, member_b)) then
+    raise exception '이미 공동명의로 연결된 회원입니다. 먼저 해제해 주세요';
+  end if;
+  select l.data into keep_data from public.ledgers l where l.user_id = keep;
+  select l.data into other_data from public.ledgers l where l.user_id = other;
+  insert into public.partners (user_id, ledger_owner, share) values (keep, keep, keep_share), (other, keep, 100 - keep_share);
+  insert into public.ledgers (user_id, data, updated_at)
+    values (keep, coalesce(keep_data, '{}'::jsonb) || jsonb_build_object('taxBy', jsonb_build_object(
+              keep::text, coalesce(keep_data -> 'tax', '{}'::jsonb),
+              other::text, coalesce(other_data -> 'tax', '{}'::jsonb))), now())
+  on conflict (user_id) do update set data = excluded.data, updated_at = now();
+  insert into public.admin_logs (admin_email, action, target_email)
+    select me, 'link', u.email from auth.users u where u.id = other;
+end;
+$$;
+revoke execute on function public.admin_link_partners(uuid, uuid, uuid, numeric) from public, anon;
+grant execute on function public.admin_link_partners(uuid, uuid, uuid, numeric) to authenticated;
+
+-- 관리자: 손익분배비율 바꾸기 (마스터만)
+create or replace function public.admin_set_share(member uuid, member_share numeric)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('master');
+  owner uuid;
+begin
+  select p.ledger_owner into owner from public.partners p where p.user_id = member;
+  if owner is null then
+    raise exception '공동명의로 연결된 회원이 아닙니다';
+  end if;
+  if member_share is null or member_share <= 0 or member_share >= 100 then
+    raise exception '손익분배비율은 0보다 크고 100보다 작아야 합니다';
+  end if;
+  update public.partners p set share = case when p.user_id = member then member_share else 100 - member_share end
+    where p.ledger_owner = owner;
+  insert into public.admin_logs (admin_email, action, target_email)
+    select me, 'share', u.email from auth.users u where u.id = member;
+end;
+$$;
+revoke execute on function public.admin_set_share(uuid, numeric) from public, anon;
+grant execute on function public.admin_set_share(uuid, numeric) to authenticated;
+
+-- 관리자: 공동명의 해제 (마스터만, 두 원장 모두 현재 장부를 각자 복사해 가짐)
+create or replace function public.admin_unlink_partners(member uuid)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('master');
+begin
+  if not exists (select 1 from public.partners p where p.user_id = member) then
+    raise exception '공동명의로 연결된 회원이 아닙니다';
+  end if;
+  insert into public.admin_logs (admin_email, action, target_email)
+    select me, 'unlink', u.email from auth.users u where u.id = member;
+  perform public.partners_split(member);
+end;
+$$;
+revoke execute on function public.admin_unlink_partners(uuid) from public, anon;
+grant execute on function public.admin_unlink_partners(uuid) to authenticated;
+
 -- ========== 4. 관리자 기능 ==========
 -- 6. 회원 가계부 열람 (마스터·관리자, 기록 남김)
 create or replace function public.admin_get_ledger(target uuid)
@@ -351,10 +597,10 @@ declare
   me text := public.admin_require('viewer');
   result jsonb;
 begin
-  select l.data into result from public.ledgers l where l.user_id = target;
+  select l.data into result from public.ledgers l where l.user_id = public.ledger_owner_of(target);
   insert into public.admin_logs (admin_email, action, target_email)
     select me, 'view', u.email from auth.users u where u.id = target;
-  return coalesce(result, '{}'::jsonb);
+  return coalesce(result, '{}'::jsonb) || coalesce(public.joint_info(target), '{}'::jsonb);
 end;
 $$;
 
@@ -371,7 +617,7 @@ begin
   if target_mail is null then
     raise exception '회원을 찾을 수 없습니다';
   end if;
-  insert into public.ledgers (user_id, data, updated_at) values (target, payload, now())
+  insert into public.ledgers (user_id, data, updated_at) values (public.ledger_owner_of(target), payload - '_joint', now())
   on conflict (user_id) do update set data = excluded.data, updated_at = now();
   if not exists (
     select 1 from public.admin_logs g
@@ -403,6 +649,7 @@ begin
     raise exception '관리자 계정입니다. 먼저 관리자에서 해제하세요';
   end if;
   insert into public.admin_logs (admin_email, action, target_email) values (me, 'delete', target_mail);
+  perform public.partners_split(target);
   delete from auth.users where id = target;
 end;
 $$;
@@ -521,7 +768,7 @@ begin
     raise exception '감가상각 리셋 형식이 올바르지 않습니다';
   end if;
   insert into public.ledgers (user_id, data, updated_at)
-    values (target, jsonb_build_object('depResets', resets), now())
+    values (public.ledger_owner_of(target), jsonb_build_object('depResets', resets), now())
   on conflict (user_id) do update
     set data = jsonb_set(coalesce(public.ledgers.data, '{}'::jsonb), '{depResets}', resets, true),
         updated_at = now();
@@ -650,10 +897,16 @@ declare
 begin
   insert into public.admin_logs (admin_email, action, target_email) values (me, 'summary', '전체 회원');
   return query
-    select u.id, u.email::text, p.clinic_name, p.owner_name, p.status, l.data, p.opened_on
+    select u.id, u.email::text, p.clinic_name,
+           case when pt.user_id is null then p.owner_name
+                else p.owner_name || ' · ' || coalesce((select op.owner_name from public.partners o join public.profiles op on op.user_id = o.user_id
+                                                     where o.ledger_owner = l.user_id and o.user_id <> l.user_id), '') || ' (공동)' end,
+           p.status, l.data || coalesce(public.joint_info(l.user_id), '{}'::jsonb), p.opened_on
     from public.ledgers l
     join auth.users u on u.id = l.user_id
-    left join public.profiles p on p.user_id = l.user_id;
+    left join public.profiles p on p.user_id = l.user_id
+    left join public.partners pt on pt.user_id = l.user_id
+    where not exists (select 1 from public.partners x where x.user_id = l.user_id and x.ledger_owner <> l.user_id);
 end;
 $$;
 revoke execute on function public.admin_all_ledgers() from public, anon;
@@ -733,6 +986,7 @@ begin
   if auth.uid() is null then
     raise exception 'not signed in';
   end if;
+  perform public.partners_split(auth.uid());
   delete from auth.users where id = auth.uid();
 end;
 $$;

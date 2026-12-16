@@ -17,7 +17,8 @@ function normalize(raw){
     rules: Array.isArray(source.rules) ? source.rules.filter(isObject) : [],
     tax: isObject(source.tax) ? source.tax : {},
     carryAssets: Array.isArray(source.carryAssets) ? source.carryAssets.filter(isObject) : [],
-    depResets: isObject(source.depResets) ? source.depResets : {}
+    depResets: isObject(source.depResets) ? source.depResets : {},
+    ...(isObject(source.taxBy) ? {taxBy: source.taxBy} : {})
   };
 }
 let data = normalize(null);
@@ -36,6 +37,33 @@ const key = (y,m) => y+"-"+m;
 let user = null;
 let adminRole = null;      // "master" | "viewer" | null
 let adminName = "";
+// 공동명의 장부: {owner, member, isOwner, myShare, otherShare, partnerId, partnerName} 또는 null
+let joint = null;
+let jointBase = null;       // 마지막으로 서버와 맞춘 장부의 updated_at
+let jointSnapshot = "";     // 그때의 장부 내용 (합치기 기준)
+const shareOf = v => Math.max(0, Math.min(100, Number(v) || 0)) / 100;
+// 개인별 세금 설정: 공동명의면 원장님마다 따로 보관
+function taxRoot(){
+  if(!joint) return data.tax;
+  const uid = joint.member || user?.id;
+  data.taxBy ??= {};
+  return data.taxBy[uid] ??= {};
+}
+// 세 갈래 합치기: 기준(base)에서 내가 바꾼 칸만 최신 장부(remote)에 덮어씀
+const sameJson = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+function merge3(base, local, remote){
+  if(sameJson(local, base)) return remote;
+  if(sameJson(remote, base)) return local;
+  if(isObject(local) && isObject(remote) && !Array.isArray(local) && !Array.isArray(remote)){
+    const out = {};
+    new Set([...Object.keys(remote), ...Object.keys(local)]).forEach(k=>{
+      const v = merge3(isObject(base) ? base[k] : undefined, local[k], remote[k]);
+      if(v !== undefined) out[k] = v;
+    });
+    return out;
+  }
+  return local;
+}
 let viewingMember = null;  // {id,email,readOnly} while an admin opens a member ledger
 const adminCache = {members:null,analysis:null,admins:null,managers:null,logs:null,usage:null};
 let memberFilter = "";
@@ -52,6 +80,23 @@ function save(){
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flush,700);
 }
+// 공동 장부 저장: 그사이 다른 원장님이 바꿨으면 최신 장부에 내 변경만 합쳐서 다시 저장
+async function saveJoint(){
+  for(let attempt=0; attempt<3; attempt++){
+    const sending = JSON.parse(JSON.stringify(data));
+    const {data:rows, error} = await db.rpc("save_joint_ledger",{payload:sending, base:jointBase});
+    if(error) return error;
+    const r = Array.isArray(rows) ? rows[0] : rows;
+    if(r?.ok){ jointBase = r.updated_at; jointSnapshot = JSON.stringify(sending); return null; }
+    const remote = normalize(r?.data);
+    const merged = normalize(merge3(jointSnapshot ? JSON.parse(jointSnapshot) : {}, data, remote));
+    jointBase = r?.updated_at || null;
+    jointSnapshot = JSON.stringify(remote);
+    data = merged;
+    if(user && !document.querySelector("input:focus,textarea:focus")) render();
+  }
+  return {message:"공동 장부를 저장하지 못했습니다. 새로고침 후 다시 시도해 주세요."};
+}
 async function flush(){
   clearTimeout(saveTimer);
   if(!user || !dirty) return;
@@ -64,6 +109,7 @@ async function flush(){
   try {
     if(target && viewingMember?.depOnly) ({error} = await db.rpc("admin_save_dep_resets",{target,resets:data.depResets||{}}));
     else if(target) ({error} = await db.rpc("admin_save_ledger",{target,payload:data}));
+    else if(joint) error = await saveJoint();
     else ({error} = await db.from("ledgers").upsert({user_id:owner,data,updated_at:new Date().toISOString()}));
   } catch(problem) { error = problem; }
   saving = false;
@@ -73,7 +119,7 @@ async function flush(){
     // 권한·로그인 문제는 다시 시도해도 안 되므로 멈추고 알려 준다.
     const detail = `${error.code||""} ${error.message||""}`;
     if(/42501|row-level security|foreign key|PGRST301|JWT|권한/i.test(detail)){
-      if(!(await stillCurrentSession())){ forceLogout("다른 기기에서 로그인되어 이 기기에서는 로그아웃되었습니다. 이 기기에서 입력한 마지막 내용은 저장되지 않았을 수 있습니다."); return; }
+      if(!(await stillCurrentSession())){ forceLogout(sessionLostMessage()+" 이 기기에서 입력한 마지막 내용은 저장되지 않았을 수 있습니다."); return; }
       setStatus("저장할 수 없음 · 다시 로그인해 주세요");
       if(!saveBlockedNotified){
         saveBlockedNotified = true;
@@ -189,34 +235,41 @@ function ownerInsurance(annualIncome,displayMonth){
   };
 }
 function yearLedger(y){
-  const settings=data.tax[y] ?? {};
+  const settings=taxRoot()[y] ?? {};
   const recorded=months.map(m=>baseSummary(y,m));
   const projection=forecast(recorded,settings,y);
   // Use income before the estimated owner premium so the premium does not affect its own calculation.
-  const annualIncome=projection.income;
-  const owner=months.map(m=>annualIncome>0?ownerInsurance(annualIncome,m):{pension:0,health:0,care:0});
-  const ownerCosts=owner.reduce((sum,part)=>sum+part.health+part.care,0);
+  const businessIncome=projection.income;
+  // 공동명의: 사업소득을 손익분배비율로 나눠 원장님마다 보험료를 추정
+  const myShare=joint?shareOf(joint.myShare):1, otherShare=joint?shareOf(joint.otherShare):0;
+  const annualIncome=Math.round(businessIncome*myShare);
+  const zero={pension:0,health:0,care:0};
+  const owner=months.map(m=>annualIncome>0?ownerInsurance(annualIncome,m):zero);
+  const partnerIncome=Math.round(businessIncome*otherShare);
+  const partner=months.map(m=>joint&&partnerIncome>0?ownerInsurance(partnerIncome,m):zero);
+  const ownerCosts=owner.reduce((sum,part)=>sum+part.health+part.care,0)+partner.reduce((sum,part)=>sum+part.health+part.care,0);
   const ownerPension=owner.reduce((sum,part)=>sum+part.pension,0);
   const rows=recorded.map((row,i)=>{
     const ownerItems=[
-      {type:"원장 보험료",name:"건강보험 추정액",amount:owner[i].health},
-      {type:"원장 보험료",name:"장기요양보험 추정액",amount:owner[i].care}
+      {type:"원장 보험료",name:joint?"내 건강보험 추정액":"건강보험 추정액",amount:owner[i].health},
+      {type:"원장 보험료",name:joint?"내 장기요양보험 추정액":"장기요양보험 추정액",amount:owner[i].care},
+      {type:"원장 보험료",name:"공동원장 건강·장기요양 추정액",amount:partner[i].health+partner[i].care}
     ].filter(item=>item.amount);
     const cost=row.cost+ownerItems.reduce((sum,item)=>sum+item.amount,0);
     return {...row,cost,income:row.sales-cost,costItems:[...row.costItems,...ownerItems]};
   });
-  return {annualIncome,owner,ownerCosts,ownerPension,rows,
+  return {annualIncome,businessIncome,myShare,owner,ownerCosts,ownerPension,rows,
     projection:{...projection,cost:projection.cost+ownerCosts,income:projection.income-ownerCosts}};
 }
 function ownerBreakdown(ledger){
   const estimate=ledger.owner[month-1];
   const monthlyTotal=insuranceTotal(estimate);
   return `<dl class="payroll-breakdown">
-    <div><dt>계산에 사용한 연간 사업소득</dt><dd>${money(ledger.annualIncome)}</dd></div>
+    <div><dt>${joint?`계산에 사용한 내 몫 사업소득 (${Number(joint.myShare)}%)`:"계산에 사용한 연간 사업소득"}</dt><dd>${money(ledger.annualIncome)}</dd></div>
     <div><dt>${month}월 국민연금 추정액</dt><dd>${money(estimate.pension)}</dd></div>
     <div><dt>${month}월 건강보험·장기요양</dt><dd>${money(estimate.health+estimate.care)}</dd></div>
     <div><dt>${month}월 본인분 합계</dt><dd>${money(monthlyTotal)}</dd></div>
-  </dl><p class="hint">연간 추정 합계 ${money(ledger.ownerCosts+ledger.ownerPension)} · 원장 본인분 보험료 차감 전 예상 사업소득 기준</p>`;
+  </dl><p class="hint">${joint?`공동명의 장부라 사업소득을 손익분배비율로 나눠 원장님마다 따로 추정합니다. 공동원장님의 건강·장기요양 추정액도 비용에 함께 넣습니다.`:`연간 추정 합계 ${money(ledger.ownerCosts+ledger.ownerPension)} · 원장 본인분 보험료 차감 전 예상 사업소득 기준`}</p>`;
 }
 function previousMonth(y,m){
   return m===1 ? {y:y-1,m:12} : {y,m:m-1};
@@ -582,7 +635,7 @@ function assetPanel(){
 }
 function entry(){
   const ledger=yearLedger(year);
-  return heading(year+"년 "+month+"월 입력","항목명과 금액을 원 단위로 입력하세요.")+
+  return heading(year+"년 "+month+"월 입력","항목명과 금액을 원 단위로 입력하세요.")+jointNote()+
     `<div class="monthlist" aria-label="입력할 월">${months.map(m=>`<button data-month="${m}" aria-pressed="${m===month}">${m}월</button>`).join("")}</div><div id="monthMetrics">${metrics(ledger.rows[month-1])}</div>
     <section class="entry-section" aria-labelledby="salesHeading">
       <h2 id="salesHeading">매출 영역</h2>
@@ -597,7 +650,7 @@ function entry(){
     </section>`;
 }
 function taxSettings(){
-  return data.tax[year] || {};
+  return taxRoot()[year] || {};
 }
 function forecast(rows,settings,taxYear){
   const latest=Math.min(12,taxYear===currentYear?currentMonth:taxYear<currentYear?12:0);
@@ -641,7 +694,9 @@ function extraFields(settings,type,title){
 function taxOutput(){
   const settings=taxSettings();
   const {projection:result,ownerPension}=yearLedger(year);
-  const businessIncome=result.income;
+  const totalIncome=result.income;
+  const myShare=joint?shareOf(joint.myShare):1;
+  const businessIncome=Math.round(totalIncome*myShare);
   const adjusted=businessIncome+numeric(settings.other);
   const umbrella=umbrellaDeduction(businessIncome,numeric(settings.umbrella),year);
   const extraDeduction=itemTotal(settings,"deduction");
@@ -659,8 +714,9 @@ function taxOutput(){
     <section class="tax-result-group"><h3>예상 소득</h3><div class="result">
       ${line("연간 매출",money(result.sales))}
       ${line("연간 비용",money(result.cost))}
-      ${line("사업소득",money(businessIncome))}
-      ${line("사업 소득률",rate(result.sales,businessIncome))}
+      ${line(joint?"공동사업 전체 사업소득":"사업소득",money(totalIncome))}
+      ${line("사업 소득률",rate(result.sales,totalIncome))}
+      ${joint?line(`내 몫 사업소득 (손익분배비율 ${Number(joint.myShare)}%)`,money(businessIncome),"total"):""}
       ${numeric(settings.other)?line("다른 종합소득금액",money(numeric(settings.other))):""}
     </div></section>
     <section class="tax-result-group"><h3>소득공제</h3><div class="result">
@@ -705,10 +761,14 @@ async function shareTaxchart(){
     prompt("아래 내용을 복사해 카카오톡이나 문자로 보내 주세요.", text);
   }
 }
+function jointNote(){
+  if(!joint) return "";
+  return `<p class="jointnote"><b>공동명의 장부</b> · 내 손익분배비율 ${Number(joint.myShare)}%${joint.partnerName?` · ${safe(joint.partnerName)} 원장님 ${Number(joint.otherShare)}%`:""}</p>`;
+}
 function taxPage(){
   const s=taxSettings();
   const input=(id,label)=>`<label>${label}<input inputmode="numeric" data-tax="${id}" placeholder="0원" value="${fmt(s[id]??"")}"></label>`;
-  return heading(year+"년 소득세 예측","예상 연간 손익과 공제액으로 개인사업자 세액을 추정합니다.")+
+  return heading(year+"년 소득세 예측","예상 연간 손익과 공제액으로 개인사업자 세액을 추정합니다.")+jointNote()+
     `<div class="taxgrid"><section class="panel"><div class="panelhead"><h2>예측 조건</h2></div><div class="taxfields">
     <label>예측 방식<select data-tax="mode"><option value="average">미입력 월에 평균 적용 (연말 소득률 예상)</option><option value="entered" ${s.mode==="entered"?"selected":""}>입력한 금액으로 계산 (현재 시점에서 계산)</option></select></label>
     <label>실적 기준월<select data-tax="cutoff" ${s.mode==="entered"?"disabled":""}><option value="">최근 입력월 (자동)</option>${[0,...months].map(m=>`<option value="${m}" ${s.cutoff===String(m)?"selected":""}>${m?m+"월까지":"실적 없음"}</option>`).join("")}</select></label>
@@ -816,11 +876,104 @@ async function setOpened(target){
 let memberStatusFilter = "all";
 const statusName={pending:"승인 대기",approved:"승인",rejected:"반려",none:"정보 미제출"};
 const memberStatus=m=>m.status||"none";
+// ---------- 공동명의 연결 (관리자) ----------
+const bizDigits=m=>String(m?.business_number||"").replace(/\D/g,"");
+function jointCandidates(m){
+  const b=bizDigits(m);
+  return (adminCache.members||[]).filter(x=>x.user_id!==m.user_id && b && bizDigits(x)===b && !x.joint_owner);
+}
+function jointPartnerOf(m){
+  return (adminCache.members||[]).find(x=>x.user_id!==m.user_id && x.joint_owner && x.joint_owner===m.joint_owner);
+}
+function jointCell(m,bizCount,master){
+  if(m.joint_owner){
+    const p=jointPartnerOf(m);
+    return `<br><span class="jointbadge">공동명의 · 지분 ${Number(m.joint_share)}%</span>${p?`<br><span class="muted small">함께: ${safe(p.owner_name||p.email)} 원장 ${Number(p.joint_share)}%</span>`:""}${m.joint_owner===m.user_id?'<br><span class="muted small">대표 장부</span>':""}
+      ${master?`<div class="jointbtns"><button class="linkbtn" data-joint-share="${m.user_id}">지분 변경</button><button class="linkbtn danger" data-joint-unlink="${m.user_id}">연결 해제</button></div>`:""}`;
+  }
+  if(bizCount[bizDigits(m)]>1){
+    const can=master && m.status==="approved" && jointCandidates(m).some(x=>x.status==="approved");
+    return ` <span class="dupbadge">같은 사업자번호</span>${can?`<div class="jointbtns"><button class="linkbtn" data-joint-link="${m.user_id}">공동명의 연결</button></div>`:""}`;
+  }
+  return "";
+}
+function jointDialog(){
+  let d=document.querySelector("#jointDialog");
+  if(!d){ d=document.createElement("dialog"); d.id="jointDialog"; d.className="jointdialog"; document.body.appendChild(d); }
+  return d;
+}
+function openJointLink(id){
+  const all=adminCache.members||[];
+  const a=all.find(m=>m.user_id===id);
+  const cands=jointCandidates(a).filter(x=>x.status==="approved");
+  if(!a || !cands.length) return alert("연결할 수 있는 같은 사업자번호 회원이 없습니다. 두 원장님 모두 승인된 상태여야 합니다.");
+  const b=cands[0];
+  const label=m=>`<span><b>${safe(m.owner_name||"")} 원장</b><br><span class="muted small">최근 입력 ${m.last_input_on?String(m.last_input_on).replace(/-/g,"."):"없음"} · 저장 ${when(m.saved_at)}</span></span>`;
+  const d=jointDialog();
+  d.innerHTML=`<form method="dialog" id="jointForm" class="jointform">
+    <h2>공동명의 연결</h2>
+    <p class="hint">${safe(a.clinic_name||"")} · ${safe(a.business_number||"")}</p>
+    ${cands.length>1?`<label>함께 연결할 원장<select id="jointOther">${cands.map(c=>`<option value="${c.user_id}">${safe(c.owner_name||c.email)} 원장</option>`).join("")}</select></label>`:`<input type="hidden" id="jointOther" value="${b.user_id}">`}
+    <fieldset><legend>공동 장부로 쓸 장부</legend>
+      <label class="radioline"><input type="radio" name="jointKeep" value="${a.user_id}" checked>${label(a)}</label>
+      <label class="radioline" id="jointKeepOtherLabel"><input type="radio" name="jointKeep" value="${b.user_id}">${label(b)}</label>
+    </fieldset>
+    <label>손익분배비율 · ${safe(a.owner_name||"")} 원장 (%)<input id="jointShare" inputmode="decimal" value="50"></label>
+    <p class="hint" id="jointShareHint">${safe(b.owner_name||"")} 원장 50%</p>
+    <p class="hint">고르지 않은 원장님의 장부는 지워지지 않고 보관됩니다. 소득세 예측의 개인 설정(노란우산, 공제, 기납부세액 등)은 원장님마다 따로 유지됩니다. 연결하면 두 원장님은 한 번에 한 분만 로그인할 수 있습니다.</p>
+    <p class="auth-message" id="jointMessage" role="alert"></p>
+    <div class="dialogbtns"><button type="button" class="soft" data-joint-cancel>취소</button><button type="submit" class="primary">연결하기</button></div>
+  </form>`;
+  const otherSel=d.querySelector("#jointOther");
+  const refresh=()=>{
+    const other=all.find(m=>m.user_id===otherSel.value)||b;
+    const share=Number(d.querySelector("#jointShare").value);
+    d.querySelector("#jointShareHint").textContent=`${other.owner_name||""} 원장 ${share>0&&share<100?Math.round((100-share)*100)/100:"—"}%`;
+    const r=d.querySelector('#jointKeepOtherLabel');
+    const checked=r.querySelector("input").checked;
+    r.innerHTML=`<input type="radio" name="jointKeep" value="${other.user_id}" ${checked?"checked":""}>${label(other)}`;
+  };
+  d.querySelector("#jointShare").addEventListener("input",refresh);
+  otherSel.addEventListener?.("change",refresh);
+  d.querySelector("[data-joint-cancel]").addEventListener("click",()=>d.close());
+  d.querySelector("#jointForm").addEventListener("submit",async event=>{
+    event.preventDefault();
+    const share=Number(d.querySelector("#jointShare").value);
+    const msg=d.querySelector("#jointMessage");
+    if(!(share>0 && share<100)){ msg.textContent="손익분배비율은 0보다 크고 100보다 작게 입력해 주세요."; return; }
+    const keep=d.querySelector('input[name="jointKeep"]:checked').value;
+    const other=otherSel.value;
+    const keepShare=keep===a.user_id?share:100-share;
+    if(!confirm("두 원장님을 공동명의로 연결할까요?")) return;
+    try {
+      await adminCall("admin_link_partners",{member_a:a.user_id,member_b:other,keep,keep_share:keepShare});
+      d.close(); adminCache.members=null; adminCache.analysis=null; render();
+    } catch(error){ msg.textContent="연결하지 못했습니다. ("+error.message+")"; }
+  });
+  d.showModal();
+}
+async function changeJointShare(id){
+  const m=(adminCache.members||[]).find(x=>x.user_id===id);
+  const p=m&&jointPartnerOf(m);
+  const v=prompt(`${m?.owner_name||""} 원장님의 손익분배비율(%)을 입력하세요.${p?`\n나머지는 ${p.owner_name||""} 원장님 몫이 됩니다.`:""}`,String(Number(m?.joint_share)||50));
+  if(v==null) return;
+  const share=Number(v);
+  if(!(share>0 && share<100)) return alert("0보다 크고 100보다 작게 입력해 주세요.");
+  try { await adminCall("admin_set_share",{member:id,member_share:share}); adminCache.members=null; adminCache.analysis=null; render(); }
+  catch(error){ alert("바꾸지 못했습니다. ("+error.message+")"); }
+}
+async function unlinkJoint(id){
+  const m=(adminCache.members||[]).find(x=>x.user_id===id);
+  const p=m&&jointPartnerOf(m);
+  if(!confirm(`${m?.owner_name||""} 원장${p?` · ${p.owner_name||""} 원장`:""}의 공동명의 연결을 해제할까요?\n\n지금의 공동 장부가 두 원장님에게 각각 복사되고, 이후로는 따로 입력하게 됩니다. 소득세 예측 개인 설정은 각자 돌려받습니다.`)) return;
+  try { await adminCall("admin_unlink_partners",{member:id}); adminCache.members=null; adminCache.analysis=null; render(); }
+  catch(error){ alert("해제하지 못했습니다. ("+error.message+")"); }
+}
 function memberRows(){
   const q=memberFilter.trim().toLowerCase();
   const all=adminCache.members||[];
   const bizCount={};
-  all.forEach(m=>{ if(m.business_number) bizCount[m.business_number]=(bizCount[m.business_number]||0)+1; });
+  all.forEach(m=>{ const b=bizDigits(m); if(b) bizCount[b]=(bizCount[b]||0)+1; });
   const byManager=m=>managerFilter==="all" ? true
     : managerFilter==="mine" ? m.manager_email===myEmail()
     : managerFilter==="none" ? !m.manager_email
@@ -837,7 +990,7 @@ function memberRows(){
       : `<button class="primary small" data-review="approved" data-target="${m.user_id}">승인</button>`) : "";
     return `<tr class="${st==="pending"?"pendingrow":""}">
     <td>${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name)} 원장`:(m.admin_role&&adminNameOf(m.email)?`<strong>${safe(adminNameOf(m.email))}</strong>`:`<span class="muted">정보 미제출</span><br><span class="muted small">${safe(m.email)}</span>`)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}${m.confirmed?"":'<br><span class="muted small">메일 미인증</span>'}</td>
-    <td>${m.business_number?`${safe(m.business_number)}${bizCount[m.business_number]>1?' <span class="dupbadge">중복</span>':""}`:'<span class="muted">—</span>'}</td>
+    <td>${m.business_number?`${safe(m.business_number)}${jointCell(m,bizCount,master)}`:'<span class="muted">—</span>'}</td>
     <td>${openedCell(m)}</td>
     <td class="managercell">${managerCell(m)}</td>
     <td><span class="statusbadge ${st}">${statusName[st]}</span>${st==="rejected"&&m.reject_reason?`<br><span class="muted small">${safe(m.reject_reason)}</span>`:""}${m.submitted_at?`<br><span class="muted small">제출 ${when(m.submitted_at)}</span>`:""}</td>
@@ -903,7 +1056,7 @@ function membersPage(){
     `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="상호, 원장 이름" value="${safe(memberFilter)}"></label></div>
     <div class="scroll"><table class="admintable membertable"><thead><tr><th>상호 · 원장</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
     <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로 볼 수 있습니다. 내가 담당하는 회원은 <b>편집</b> 버튼으로 감가상각 리셋(전년도 말 감가상각 잔액)을 입력할 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
-    <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">중복</span> 표시가 붙습니다.</p></section>`;
+    <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">같은 사업자번호</span> 표시가 붙습니다. 공동명의 원장님이라면 마스터가 <b>공동명의 연결</b>로 두 계정이 장부 하나를 함께 쓰게 할 수 있습니다 (2명까지, 한 번에 한 분만 로그인). 소득률 분석과 통계에는 사업장 1개로 나옵니다.</p></section>`;
 }
 async function reviewMember(target,decision){
   const m=(adminCache.members||[]).find(x=>x.user_id===target);
@@ -932,7 +1085,7 @@ function adminsPage(){
     ${adminCache.admins.map(a=>`<tr><td>${a.name?safe(a.name):'<span class="muted">미입력</span>'}</td><td class="emailcell">${safe(a.email)}</td><td><span class="rolebadge small">${roleName[a.role]||a.role}</span></td><td>${a.signed_up?"가입 완료":'<span class="muted">아직 가입 전</span>'}</td><td>${safe(a.invited_by||"—")}</td><td>${when(a.created_at)}</td><td>${a.role==="master"?"":`<button class="soft delete-row" data-remove-admin="${safe(a.email)}">해제</button>`}</td></tr>`).join("")}
     </tbody></table></div></section>`;
 }
-const actionName={depreset:"감가상각 리셋 입력",assign:"담당 지정",unassign:"담당 해제",opened:"개업일 수정",summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
+const actionName={link:"공동명의 연결",unlink:"공동명의 해제",share:"손익분배비율 변경",depreset:"감가상각 리셋 입력",assign:"담당 지정",unassign:"담당 해제",opened:"개업일 수정",summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
 function logsPage(){
   if(!adminCache.logs){ loadAdmin("logs"); return heading("관리 기록","불러오는 중입니다…"); }
   return heading("관리 기록","관리자가 회원 정보를 열람·편집·삭제한 기록입니다. (최근 200건)",'<button class="soft" data-refresh="logs">새로고침</button>')+
@@ -945,19 +1098,20 @@ const analysisState={basis:"entered",min:"",max:"",sort:"rate",q:"",approvedOnly
 const analysisMemo={key:null,rows:[]};
 // 회원 가계부 화면과 같은 계산식(yearLedger)으로 연간 합계를 낸다.
 function summarizeMember(raw,y,basis){
-  const saved=data;
+  const saved=data, savedJoint=joint;
   try {
     const copy=normalize(structuredClone(raw ?? {}));
     migrateCarry(copy);
-    if(basis==="projection") copy.tax[y]={...(copy.tax[y]||{}),mode:"average"};
+    joint=isObject(raw?._joint)?raw._joint:null;   // 공동명의 사업장은 1개 행, 보험료는 지분별로 추정
     data=copy;
+    if(basis==="projection"){ const t=taxRoot(); t[y]={...(t[y]||{}),mode:"average"}; }
     const ledger=yearLedger(y);
     const total=basis==="projection"
       ? {sales:ledger.projection.sales,cost:ledger.projection.cost,income:ledger.projection.income}
       : annual(ledger.rows);
     return {...total,months:ledger.rows.filter(r=>r.hasManual).length,rate:total.sales>0?100*total.income/total.sales:null};
   } catch { return null; }
-  finally { data=saved; }
+  finally { data=saved; joint=savedJoint; }
 }
 // ---------- 연차 구분 (귀속연도 기준: 개업한 해가 1년차) ----------
 const tenureBands=[[1,1,"1년차"],[2,2,"2년차"],[3,3,"3년차"],[4,5,"4~5년차"],[6,10,"6~10년차"],[11,999,"11년차 이상"]];
@@ -1095,6 +1249,7 @@ async function openMember(id,email,readOnly,depOnly=false){
   setStatus("회원 가계부를 여는 중…");
   try {
     const ledger=await adminCall("admin_get_ledger",{target:id});
+    joint=isObject(ledger?._joint)?ledger._joint:null;
     data=normalize(ledger);
     migrateCarry(data);
     viewingMember={id,email,readOnly,depOnly,back:adminTabs.includes(tab)?tab:"members"};
@@ -1116,6 +1271,7 @@ async function exitMember(nextTab=viewingMember?.back||"members"){
   }
   dirty=false;
   viewingMember=null;
+  joint=null;
   data=normalize(null);
   if(nextTab==="members") adminCache.members=null;
   if(nextTab==="logs") adminCache.logs=null;
@@ -1211,6 +1367,9 @@ document.addEventListener("click",event=>{
   if(button.dataset.review) reviewMember(button.dataset.target,button.dataset.review);
   if(button.dataset.setOpened) setOpened(button.dataset.setOpened);
   if(button.hasAttribute("data-share")){ shareTaxchart(); return; }
+  if(button.dataset.jointLink){ openJointLink(button.dataset.jointLink); return; }
+  if(button.dataset.jointShare){ changeJointShare(button.dataset.jointShare); return; }
+  if(button.dataset.jointUnlink){ unlinkJoint(button.dataset.jointUnlink); return; }
   if(button.hasAttribute("data-share-hide")){ try { localStorage.setItem(SHARE_HIDE_KEY,"1"); } catch {} document.querySelector("#shareCard")?.remove(); return; }
   if(button.dataset.memberFilter){ memberStatusFilter=button.dataset.memberFilter; render(); }
   if(button.dataset.statTenure!=null){ analysisState.tenure=analysisState.tenure===button.dataset.statTenure?"all":button.dataset.statTenure; render(); }
@@ -1259,7 +1418,7 @@ document.addEventListener("click",event=>{
   }
   const itemType=button.dataset.addItem || button.dataset.removeItem;
   if(itemType){
-    const settings=data.tax[year] ??= {};
+    const settings=taxRoot()[year] ??= {};
     const items=settings[itemType+"Items"] ??= extraItems(settings,itemType);
     const adding=Boolean(button.dataset.addItem);
     const index=adding?items.length:+button.dataset.index;
@@ -1367,7 +1526,7 @@ view.addEventListener("input",event=>{
   }
   if(input.dataset.itemField){
     const {itemType,itemIndex}=input.closest(".taxitem").dataset;
-    const settings=data.tax[year] ??= {};
+    const settings=taxRoot()[year] ??= {};
     const items=settings[itemType+"Items"] ??= extraItems(settings,itemType);
     const isMoney=input.dataset.itemField==="amount";
     items[itemIndex][input.dataset.itemField]=isMoney?digits(input.value):input.value;
@@ -1376,7 +1535,7 @@ view.addEventListener("input",event=>{
     document.querySelector("#taxResult").innerHTML=taxOutput();
   }
   if(input.dataset.tax && input.tagName==="INPUT"){
-    const settings=data.tax[year] ??= {};
+    const settings=taxRoot()[year] ??= {};
     const amount=digits(input.value);
     settings[input.dataset.tax]=amount;
     input.value=fmt(amount);
@@ -1405,7 +1564,7 @@ view.addEventListener("change",event=>{
     return;
   }
   if(input.tagName!=="SELECT" || !input.dataset.tax) return;
-  const settings=data.tax[year] ??= {};
+  const settings=taxRoot()[year] ??= {};
   if(input.dataset.tax==="cutoff" && input.value==="") delete settings.cutoff;
   else settings[input.dataset.tax]=input.value;
   const cutoff=view.querySelector('[data-tax="cutoff"]');
@@ -1568,7 +1727,10 @@ function enterStalled(seq){
 async function claimSession(){
   try {
     const {error} = await withTimeout(db.rpc("claim_session"));
-    if(error) return;
+    if(error){
+      if(error.hint === "partner_active" || /사용 중입니다/.test(error.message || "")) return error.message;
+      return;
+    }
     await withTimeout(db.auth.signOut({scope:"others"}));   // 다른 기기의 로그인 유지 토큰을 끊는다
   } catch {}
 }
@@ -1587,12 +1749,22 @@ async function forceLogout(message){
   signedOutError = "";
   signedOutWarning = message;
   try { document.querySelector("#pwDialog").close(); } catch {}
+  try { await withTimeout(db.rpc("release_session"), 3000); } catch {}
   await db.auth.signOut({scope:"local"});      // 이 기기만 로그아웃 (새로 로그인한 기기는 유지)
   leaveApp();
 }
+function sessionLostMessage(){
+  return joint
+    ? "공동명의 원장님이 로그인했거나 다른 기기에서 로그인되어 이 기기에서는 로그아웃되었습니다. 공동명의 장부는 한 번에 한 분만 쓸 수 있습니다."
+    : "다른 기기에서 로그인되어 이 기기에서는 로그아웃되었습니다.";
+}
 async function checkSession(){
   if(!user || !db) return;
-  if(!(await stillCurrentSession())) forceLogout("다른 기기에서 로그인되어 이 기기에서는 로그아웃되었습니다.");
+  if(!(await stillCurrentSession())){ forceLogout(sessionLostMessage()); return; }
+  // 공동명의: 최근 5분 안에 쓰고 있으면 '사용 중'으로 알림 (상대 원장 로그인 차단용)
+  if(joint && !adminRole && Date.now()-lastActivity < 5*60*1000){
+    try { await withTimeout(db.rpc("session_heartbeat"), 8000); } catch {}
+  }
 }
 const IDLE_LIMIT = 30*60*1000;
 let lastActivity = Date.now();
@@ -1611,9 +1783,17 @@ document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ checkId
 window.addEventListener("focus",()=>{ checkIdle(); checkSession(); });
 async function startSession(){
   lastActivity = Date.now();
-  if(claimPending){ claimPending = false; await claimSession(); return true; }
+  if(claimPending){
+    claimPending = false;
+    const blocked = await claimSession();
+    if(blocked){
+      await forceLogout(`${blocked}. 공동명의 장부는 동시에 입력하지 않도록 한 번에 한 분만 로그인할 수 있습니다. 그 원장님이 로그아웃하거나 3분 넘게 사용하지 않으면 로그인할 수 있습니다.`);
+      return false;
+    }
+    return true;
+  }
   if(!(await stillCurrentSession())){
-    await forceLogout("다른 기기에서 로그인되어 이 기기에서는 로그아웃되었습니다.");
+    await forceLogout(sessionLostMessage());
     return false;
   }
   return true;
@@ -1862,7 +2042,14 @@ async function loadLedger(account){
   document.body.classList.remove("gated");
   showAuthMessage("가계부를 불러오는 중…", true);
   let row = null, error = null;
-  try { ({data:row,error} = await withTimeout(db.from("ledgers").select("data").eq("user_id",account.id).maybeSingle())); }
+  joint = null; jointBase = null; jointSnapshot = "";
+  try {
+    const {data:j, error:jError} = await withTimeout(db.rpc("my_joint"));
+    if(!jError && isObject(j) && j.owner) joint = j;
+  } catch {}
+  if(seq !== enterSeq) return;
+  const ledgerOwner = joint ? joint.owner : account.id;
+  try { ({data:row,error} = await withTimeout(db.from("ledgers").select("data,updated_at").eq("user_id",ledgerOwner).maybeSingle())); }
   catch { return enterStalled(seq); }
   if(seq !== enterSeq) return;
   if(user?.id !== account.id) return;
@@ -1877,6 +2064,7 @@ async function loadLedger(account){
   saveBlockedNotified = false;
   if(row){
     data = normalize(row.data);
+    if(joint){ jointBase = row.updated_at; jointSnapshot = JSON.stringify(data); }
     if(migrateCarry(data)) save();
   } else {
     data = normalize(null);
@@ -1894,6 +2082,8 @@ let signedOutNotice = "";
 let signedOutError = "";
 // 로그아웃: 서버 응답이 실패해도 이 기기의 로그인 정보는 반드시 지운다
 async function signOutHere(){
+  // 공동명의 상대 원장님이 바로 로그인할 수 있게 사용 중 표시를 비움
+  try { if(user) await withTimeout(db.rpc("release_session"), 3000); } catch {}
   try {
     const {error} = await db.auth.signOut();
     if(error) throw error;
@@ -1906,6 +2096,7 @@ async function signOutHere(){
 }
 function leaveApp(){
   user = null;
+  joint = null; jointBase = null; jointSnapshot = "";
   adminRole = null;
   adminName = "";
   viewingMember = null;
