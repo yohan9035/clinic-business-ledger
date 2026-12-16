@@ -679,6 +679,32 @@ function taxOutput(){
     </div></section>
     <p class="hint">${settings.mode==="entered"?"입력된 월별 금액, 정기결제, 감가상각비 및 원장 보험료 추정액을 반영했습니다.":`실적 기준 ${result.cutoff?result.cutoff+"월":"미설정"} · 평균 산정에 사용한 입력 월 ${result.baseline}개`}</p>`;
 }
+// ---------- 동료 원장님께 알려주기 (보상 없음, 숫자는 절대 담지 않음) ----------
+const SHARE_TEXT = "원장님, 택스차트 한번 써보세요. 매달 매출·비용만 적으면 연말 세금을 미리 보여줘요.";
+const SHARE_URL = "https://taxchart.kr";
+const SHARE_HIDE_KEY = "taxchart-share-hidden";
+function shareHidden(){ try { return localStorage.getItem(SHARE_HIDE_KEY) === "1"; } catch { return false; } }
+function shareCard(){
+  if(adminRole || viewingMember || shareHidden()) return "";
+  let months = 0;
+  try { months = yearLedger(year).rows.filter(r=>r.hasManual).length; } catch {}
+  if(months < 2) return "";
+  return `<section class="sharecard" id="shareCard"><div><strong>택스차트가 도움이 되셨나요?</strong><p>동료 원장님께도 알려주세요.</p></div>
+    <div class="sharebtns"><button class="primary" type="button" data-share>알려주기</button><button class="linkbtn" type="button" data-share-hide>닫기 (다시 보지 않기)</button></div></section>`;
+}
+async function shareTaxchart(){
+  const text = `${SHARE_TEXT}\n${SHARE_URL}`;
+  if(navigator.share){
+    try { await navigator.share({title:"택스차트", text:SHARE_TEXT, url:SHARE_URL}); return; }
+    catch(error){ if(error?.name === "AbortError") return; }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    alert("소개 문구와 주소를 복사했습니다.\n카카오톡이나 문자 대화창에 붙여넣어 보내 주세요.\n\n" + text);
+  } catch {
+    prompt("아래 내용을 복사해 카카오톡이나 문자로 보내 주세요.", text);
+  }
+}
 function taxPage(){
   const s=taxSettings();
   const input=(id,label)=>`<label>${label}<input inputmode="numeric" data-tax="${id}" placeholder="0원" value="${fmt(s[id]??"")}"></label>`;
@@ -693,7 +719,7 @@ function taxPage(){
     ${extraFields(s,"deduction","추가 소득공제")}${extraFields(s,"credit","국세 세액공제·감면")}${input("paid","기납부세액 합계 (국세·지방세)")}
     </div></section><section class="panel"><h2>연말 예상 세액</h2><div id="taxResult" aria-live="polite">${taxOutput()}</div>
     <p class="hint">본인 기본공제 150만 원을 기본 적용합니다. 2026년 일반 누진세율을 선택한 연도에 공통 적용합니다. 지방소득세는 표준세율로 추정하며 지방세 공제·감면은 계산에 포함되지 않습니다.</p>
-    <div class="sources"><a href="https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7873&mi=2227" target="_blank" rel="noopener">국세청 세율</a><a href="https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1021850161" target="_blank" rel="noopener">지방세법 제92조</a><a href="https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1022565429" target="_blank" rel="noopener">노란우산 공제한도</a></div></section></div>`;
+    <div class="sources"><a href="https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7873&mi=2227" target="_blank" rel="noopener">국세청 세율</a><a href="https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1021850161" target="_blank" rel="noopener">지방세법 제92조</a><a href="https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1022565429" target="_blank" rel="noopener">노란우산 공제한도</a></div></section></div>${shareCard()}`;
 }
 function render(){
   if(adminRole && !viewingMember && !adminTabs.includes(tab)) tab="members";
@@ -1184,6 +1210,8 @@ document.addEventListener("click",event=>{
   if(button.hasAttribute("data-exit-member")) exitMember();
   if(button.dataset.review) reviewMember(button.dataset.target,button.dataset.review);
   if(button.dataset.setOpened) setOpened(button.dataset.setOpened);
+  if(button.hasAttribute("data-share")){ shareTaxchart(); return; }
+  if(button.hasAttribute("data-share-hide")){ try { localStorage.setItem(SHARE_HIDE_KEY,"1"); } catch {} document.querySelector("#shareCard")?.remove(); return; }
   if(button.dataset.memberFilter){ memberStatusFilter=button.dataset.memberFilter; render(); }
   if(button.dataset.statTenure!=null){ analysisState.tenure=analysisState.tenure===button.dataset.statTenure?"all":button.dataset.statTenure; render(); }
   if(button.dataset.addEntry) addEntrySlot(button.dataset.addEntry);
