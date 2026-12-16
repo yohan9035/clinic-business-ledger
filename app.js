@@ -1516,7 +1516,7 @@ function showGate(account,profile,editing=false){
       <label>한의원 이름<input id="pfClinic" maxlength="100" autocomplete="organization" placeholder="예: 행복한의원" value="${safe(profile?.clinic_name||"")}"></label>
       <label>원장 이름<input id="pfOwner" maxlength="50" autocomplete="name" placeholder="예: 홍길동" value="${safe(profile?.owner_name||"")}"></label>
       <label>사업자등록번호<input id="pfBizNo" inputmode="numeric" maxlength="12" placeholder="000-00-00000" value="${safe(profile?.business_number||"")}"></label>
-      <label>개업일 <span class="labelhint">사업자등록증의 개업연월일</span><input id="pfOpened" type="date" min="1950-01-01" max="${todayIso()}" value="${safe(profile?.opened_on||"")}"></label>
+      <label>개업일 <span class="labelhint">사업자등록증의 개업연월일</span><input id="pfOpened" type="date" min="1950-01-01" max="${todayIso()}" value="${safe(profile?.opened_on||"")}" aria-describedby="pfOpenedHelp"><small id="pfOpenedHelp" class="fieldhelp">하단의 사업자등록증 발급일이 아닙니다. 상단의 개업연월일을 입력해주세요.</small></label>
       <label>전화번호<input id="pfPhone" type="tel" inputmode="tel" maxlength="13" autocomplete="tel" placeholder="010-0000-0000" value="${safe(profile?.phone||"")}"></label>
       <p id="gateMessage" class="auth-message" role="alert"></p>
       <button class="primary" type="submit">제출하기</button>
