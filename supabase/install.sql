@@ -383,7 +383,7 @@ returns table (user_id uuid, email text, joined_at timestamptz, last_sign_in_at 
                clinic_name text, owner_name text, business_number text, phone text,
                status text, reject_reason text, submitted_at timestamptz, reviewed_at timestamptz,
                opened_on date, manager_email text, manager_name text, last_input_on date, last_login_on date,
-               joint_owner uuid, joint_share numeric)
+               joint_owner uuid, joint_share numeric, dep_request_year integer, dep_requested_at timestamptz)
 language plpgsql security definer set search_path = ''
 as $$
 begin
@@ -396,15 +396,16 @@ begin
            p.opened_on, mm.manager_email, ma.name,
            (select max(ud.day) from public.usage_daily ud where ud.user_id = u.id and ud.saves > 0),
            (select max(ud.day) from public.usage_daily ud where ud.user_id = u.id and ud.logins > 0),
-           pt.ledger_owner, pt.share
+           pt.ledger_owner, pt.share, dr.year, dr.requested_at
     from auth.users u
     left join public.partners pt on pt.user_id = u.id
+    left join public.dep_requests dr on dr.user_id = u.id
     left join public.ledgers l on l.user_id = u.id
     left join public.admins a on a.email = lower(u.email)
     left join public.profiles p on p.user_id = u.id
     left join public.member_managers mm on mm.user_id = u.id
     left join public.admins ma on ma.email = mm.manager_email
-    order by (p.status = 'pending') desc nulls last, u.created_at desc;
+    order by (dr.requested_at is not null) desc, (p.status = 'pending') desc nulls last, dr.requested_at desc nulls last, u.created_at desc;
 end;
 $$;
 revoke execute on function public.admin_list_members() from public, anon;
@@ -587,6 +588,64 @@ $$;
 revoke execute on function public.admin_unlink_partners(uuid) from public, anon;
 grant execute on function public.admin_unlink_partners(uuid) to authenticated;
 
+-- ========== 감가상각 입력 요청 ==========
+-- 원장이 '담당자에게 입력 요청'을 누르면 기록하고, 관리자가 리셋을 입력하면 지웁니다
+create table if not exists public.dep_requests (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  year integer not null,
+  requested_at timestamptz not null default now()
+);
+alter table public.dep_requests enable row level security;
+revoke all on table public.dep_requests from anon, authenticated;
+
+create or replace function public.request_dep_input(for_year integer)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if auth.uid() is null or not public.is_approved() then
+    raise exception '승인된 회원만 요청할 수 있습니다' using errcode = '42501';
+  end if;
+  if for_year is null or for_year < 2000 or for_year > 2100 then
+    raise exception '연도가 올바르지 않습니다';
+  end if;
+  insert into public.dep_requests (user_id, year, requested_at) values (auth.uid(), for_year, now())
+  on conflict (user_id) do update set year = excluded.year, requested_at = now();
+end;
+$$;
+revoke execute on function public.request_dep_input(integer) from public, anon;
+grant execute on function public.request_dep_input(integer) to authenticated;
+
+-- 요청 지우기 (같은 장부를 쓰는 공동명의 원장 요청도 함께)
+create or replace function public.clear_dep_requests(member uuid)
+returns void
+language sql security definer set search_path = ''
+as $$
+  delete from public.dep_requests d
+  where d.user_id = member
+     or d.user_id in (select p.user_id from public.partners p where p.ledger_owner = public.ledger_owner_of(member))
+$$;
+revoke execute on function public.clear_dep_requests(uuid) from public, anon, authenticated;
+
+-- 관리자: 요청 완료 처리 (마스터 또는 담당 관리자)
+create or replace function public.admin_clear_dep_request(target uuid)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('viewer');
+begin
+  if public.admin_role() <> 'master' and not exists (
+    select 1 from public.member_managers mm where mm.user_id = target and mm.manager_email = me
+  ) then
+    raise exception '담당 회원의 요청만 처리할 수 있습니다' using errcode = '42501';
+  end if;
+  perform public.clear_dep_requests(target);
+end;
+$$;
+revoke execute on function public.admin_clear_dep_request(uuid) from public, anon;
+grant execute on function public.admin_clear_dep_request(uuid) to authenticated;
+
 -- ========== 4. 관리자 기능 ==========
 -- 6. 회원 가계부 열람 (마스터·관리자, 기록 남김)
 create or replace function public.admin_get_ledger(target uuid)
@@ -616,6 +675,10 @@ begin
   select u.email into target_mail from auth.users u where u.id = target;
   if target_mail is null then
     raise exception '회원을 찾을 수 없습니다';
+  end if;
+  if (select l.data -> 'depResets' from public.ledgers l where l.user_id = public.ledger_owner_of(target))
+     is distinct from (payload -> 'depResets') then
+    perform public.clear_dep_requests(target);
   end if;
   insert into public.ledgers (user_id, data, updated_at) values (public.ledger_owner_of(target), payload - '_joint', now())
   on conflict (user_id) do update set data = excluded.data, updated_at = now();
@@ -772,6 +835,7 @@ begin
   on conflict (user_id) do update
     set data = jsonb_set(coalesce(public.ledgers.data, '{}'::jsonb), '{depResets}', resets, true),
         updated_at = now();
+  perform public.clear_dep_requests(target);
   if not exists (
     select 1 from public.admin_logs g
     where g.admin_email = me and g.action = 'depreset' and g.target_email = target_mail

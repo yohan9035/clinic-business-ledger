@@ -73,3 +73,7 @@
 .jointdialog{border:0;border-radius:16px;padding:22px;width:min(460px,92vw);box-shadow:0 20px 60px rgba(20,33,61,.25)}.jointdialog::backdrop{background:rgba(20,33,61,.35)}
 .jointform{min-width:0}.jointform label.radioline{display:flex;flex-direction:row;align-items:flex-start;gap:10px;font-weight:500;cursor:pointer}.jointform label.radioline input{width:auto;margin-top:4px;flex:none}
 .jointform>label:not(.radioline){display:grid;gap:6px;font-weight:650;font-size:13.5px}.jointform input:not([type=radio]),.jointform select{width:100%;padding:10px 12px;border:1px solid #cfd8e6;border-radius:9px;font:inherit;background:#fff}.jointform input:not([type=radio]):focus,.jointform select:focus{outline:2px solid #1c2f96;outline-offset:1px}
+.deprequest{margin-top:10px}.deprequest .kakaobtn{display:inline-flex;margin-top:0;font-size:13px;padding:9px 14px;border:0;cursor:pointer;font-family:inherit}.deprequest .hint{margin-top:6px}.deprequest .hint.ok{color:#1c2f96}
+.depreqbadge{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px;background:#fff4d6;color:#8a5a00;border:1px solid #f3d68a;border-radius:7px;padding:3px 8px;font-size:12px;font-weight:700;width:max-content;max-width:100%}.depreqbadge .linkbtn{font-size:12px;padding:0;color:#1c2f96}
+tr.depreqrow td{background:#fffcf2}.depreqcount{color:#8a5a00}
+.depreqbadge{width:auto;max-width:210px}.membertable td:nth-child(2){white-space:nowrap}

@@ -39,6 +39,7 @@ let adminRole = null;      // "master" | "viewer" | null
 let adminName = "";
 // 공동명의 장부: {owner, member, isOwner, myShare, otherShare, partnerId, partnerName} 또는 null
 let joint = null;
+let myProfile = null;      // 로그인한 원장의 사업장 정보 (상호·원장 이름)
 let jointBase = null;       // 마지막으로 서버와 맞춘 장부의 updated_at
 let jointSnapshot = "";     // 그때의 장부 내용 (합치기 기준)
 const shareOf = v => Math.max(0, Math.min(100, Number(v) || 0)) / 100;
@@ -594,14 +595,14 @@ function resetBox(){
     return `<div class="resetbox active"><div class="resethead"><strong>${year}년 감가상각 리셋 적용 중</strong><button class="soft delete-row" data-cancel-reset>리셋 취소</button></div>
       <div class="resetfields"><label>${year-1}년 말 감가상각 잔액<input data-reset-field="book" inputmode="numeric" value="${fmt(current.book)}"></label><label>상각률${lifeSelect(current.life)}</label></div>
       <p class="hint asset-plan" id="resetPlan">${resetPlanText(year)}</p>
-      <p class="resetguide">전년도에 감가상각비를 전액 경비처리 하지 않은 원장님들은 연말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하시면 됩니다. 담당자가 직접 입력해 드릴 수도 있습니다.</p>
+      <p class="resetguide">전년도에 감가상각비를 전액 경비처리 하지 않은 원장님들은 연말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하시면 됩니다. 담당자가 직접 입력해 드릴 수도 있습니다.</p>${depRequestButton()}
       <p class="resetguide confirmnote">감가상각 잔액은 종합소득세 신고(5~6월) 이후에 확정되므로, 전년도 감가상각 사용 금액이 입력되면 올해 결과 값도 달라지게 됩니다.</p>
       <p class="hint">${year}년 이전에 산 자산의 자동 감가상각 대신 이 잔액으로 계산합니다. ${year}년에 새로 산 자산은 따로 상각됩니다. 다음 해에도 남은 잔액으로 이어지며, 다음 해 1월에 다시 리셋할 수 있습니다.</p></div>`;
   }
   const suggested=bookAtStart(year);
   return `<div class="resetbox"><strong>감가상각 리셋</strong>
     <p class="hint">전년도에 감가상각을 한도까지 하지 않았다면 자동 계산된 금액이 실제와 맞지 않습니다. <b>${year-1}년 말 감가상각 잔액</b>(미상각잔액 합계)을 넣고 리셋하면, ${year}년 이전에 산 자산의 자동 감가상각을 끄고 이 잔액에 상각률을 곱한 <b>최대 한도액</b>으로 1월부터 다시 상각합니다.</p>
-    <p class="resetguide">전년도에 감가상각비를 전액 경비처리 하지 않은 원장님들은 연말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하시면 됩니다.${year===CARRY_YEAR?"<br>택스차트를 처음 쓰시는 2026년에는 2025년 이전에 산 자산(장비·가구·인테리어 등)의 2025년 말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하세요.":""} 담당자가 직접 입력해 드릴 수도 있습니다.</p>
+    <p class="resetguide">전년도에 감가상각비를 전액 경비처리 하지 않은 원장님들은 연말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하시면 됩니다.${year===CARRY_YEAR?"<br>택스차트를 처음 쓰시는 2026년에는 2025년 이전에 산 자산(장비·가구·인테리어 등)의 2025년 말 감가상각잔액을 담당자에게 확인하여 입력하고 리셋하세요.":""} 담당자가 직접 입력해 드릴 수도 있습니다.</p>${depRequestButton()}
     <p class="resetguide confirmnote">감가상각 잔액은 종합소득세 신고(5~6월) 이후에 확정되므로, 전년도 감가상각 사용 금액이 입력되면 올해 결과 값도 달라지게 됩니다.</p>
     <div class="resetfields"><label>${year-1}년 말 감가상각 잔액<input id="resetBook" inputmode="numeric" placeholder="0원"></label><label>상각률${lifeSelect(5)}</label><button class="primary" data-apply-reset>리셋하고 다시 계산</button></div>
     <p class="hint">참고: 지금 자동 계산 기준 ${year-1}년 말 잔액은 <b>${money(suggested)}</b>입니다. ${suggested?'<button class="linkbtn" data-fill-reset>이 금액 넣기</button>':""}</p></div>`;
@@ -760,6 +761,33 @@ async function shareTaxchart(){
   } catch {
     prompt("아래 내용을 복사해 카카오톡이나 문자로 보내 주세요.", text);
   }
+}
+// ---------- 담당자에게 감가상각 잔액 입력 요청 (문구 복사 + 카카오톡 채널) ----------
+const KAKAO_CHAT_URL = "https://pf.kakao.com/_LisPT/chat";
+function depRequestButton(){
+  if(adminRole || viewingMember) return "";
+  return `<div class="deprequest"><button type="button" class="kakaobtn small" data-dep-request><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4C7 4 3 7.1 3 11c0 2.5 1.7 4.7 4.2 5.9l-.9 3.3c-.1.3.3.6.6.4l3.9-2.6c.4 0 .8.1 1.2.1 5 0 9-3.1 9-7S17 4 12 4z" fill="currentColor" stroke="none"/></svg>담당자에게 입력 요청하기</button>
+    <p class="hint" id="depRequestMsg">누르면 요청 문구가 복사되고 택스닥터 카카오톡 채널이 열립니다. 채팅창에 붙여넣고 보내 주세요.</p></div>`;
+}
+function depRequestText(){
+  const who = myProfile?.clinic_name ? ` (${myProfile.clinic_name} ${myProfile.owner_name||""} 원장)` : "";
+  return `택스차트에 전년도 감가상각 미상각 잔액 입력 부탁드립니다.${who}`;
+}
+function requestDepInput(){
+  const text = depRequestText();
+  // 팝업 차단을 피하려고 버튼을 누른 순간 바로 복사·창 열기
+  let copied = Promise.resolve(false);
+  try { copied = navigator.clipboard.writeText(text).then(()=>true,()=>false); } catch {}
+  window.open(KAKAO_CHAT_URL, "_blank", "noopener");
+  db?.rpc("request_dep_input",{for_year:year}).then(()=>{},()=>{});
+  copied.then(ok=>{
+    const msg = document.querySelector("#depRequestMsg");
+    if(!msg) return;
+    msg.classList.add("ok");
+    msg.innerHTML = ok
+      ? `요청이 접수되었습니다. 열린 카카오톡 채팅창에 <b>붙여넣기</b> 후 보내 주세요.<br><span class="muted">복사된 문구: ${safe(text)}</span>`
+      : `요청이 접수되었습니다. 카카오톡 채팅창에 아래 문구를 보내 주세요.<br><b>${safe(text)}</b>`;
+  });
 }
 function jointNote(){
   if(!joint) return "";
@@ -969,6 +997,16 @@ async function unlinkJoint(id){
   try { await adminCall("admin_unlink_partners",{member:id}); adminCache.members=null; adminCache.analysis=null; render(); }
   catch(error){ alert("해제하지 못했습니다. ("+error.message+")"); }
 }
+function depRequestCell(m){
+  if(!m.dep_requested_at) return "";
+  const canClear = adminRole==="master" || m.manager_email===myEmail();
+  return `<div class="depreqbadge">감가상각 입력 요청 · ${m.dep_request_year}년<span class="muted small"> ${when(m.dep_requested_at)}</span>${canClear?`<button class="linkbtn" data-dep-done="${m.user_id}">요청 완료</button>`:""}</div>`;
+}
+async function clearDepRequest(id){
+  if(!confirm("감가상각 입력 요청을 완료 처리할까요?\n(리셋을 입력하면 자동으로 완료됩니다)")) return;
+  try { await adminCall("admin_clear_dep_request",{target:id}); adminCache.members=null; render(); }
+  catch(error){ alert("처리하지 못했습니다. ("+error.message+")"); }
+}
 function memberRows(){
   const q=memberFilter.trim().toLowerCase();
   const all=adminCache.members||[];
@@ -979,7 +1017,7 @@ function memberRows(){
     : managerFilter==="none" ? !m.manager_email
     : m.manager_email===managerFilter;
   const list=all.filter(m=>(memberStatusFilter==="all" || memberStatus(m)===memberStatusFilter) && byManager(m) &&
-    memberMatches(m,q));
+    memberMatches(m,q)).sort((a,b)=>(b.dep_requested_at?1:0)-(a.dep_requested_at?1:0));
   if(!list.length) return `<tr><td colspan="8" class="empty">${q||memberStatusFilter!=="all"||managerFilter!=="all"?"조건에 맞는 회원이 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
   const master=adminRole==="master";
   return list.map(m=>{
@@ -988,8 +1026,8 @@ function memberRows(){
       ? `<button class="primary small" data-review="approved" data-target="${m.user_id}">승인</button><button class="soft delete-row" data-review="rejected" data-target="${m.user_id}">반려</button>`
       : st==="approved" ? `<button class="soft delete-row" data-review="rejected" data-target="${m.user_id}">승인 취소</button>`
       : `<button class="primary small" data-review="approved" data-target="${m.user_id}">승인</button>`) : "";
-    return `<tr class="${st==="pending"?"pendingrow":""}">
-    <td>${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name)} 원장`:(m.admin_role&&adminNameOf(m.email)?`<strong>${safe(adminNameOf(m.email))}</strong>`:`<span class="muted">정보 미제출</span><br><span class="muted small">${safe(m.email)}</span>`)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}${m.confirmed?"":'<br><span class="muted small">메일 미인증</span>'}</td>
+    return `<tr class="${st==="pending"?"pendingrow":""}${m.dep_requested_at?" depreqrow":""}">
+    <td>${depRequestCell(m)}${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name)} 원장`:(m.admin_role&&adminNameOf(m.email)?`<strong>${safe(adminNameOf(m.email))}</strong>`:`<span class="muted">정보 미제출</span><br><span class="muted small">${safe(m.email)}</span>`)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}${m.confirmed?"":'<br><span class="muted small">메일 미인증</span>'}</td>
     <td>${m.business_number?`${safe(m.business_number)}${jointCell(m,bizCount,master)}`:'<span class="muted">—</span>'}</td>
     <td>${openedCell(m)}</td>
     <td class="managercell">${managerCell(m)}</td>
@@ -1052,7 +1090,8 @@ function membersPage(){
     <option value="none" ${managerFilter==="none"?"selected":""}>미지정 (${noneCount}명)</option>
     ${managers.filter(e=>e!==myEmail()).map(e=>`<option value="${safe(e)}" ${managerFilter===e?"selected":""}>${safe(all.find(m=>m.manager_email===e)?.manager_name||e)} (${all.filter(m=>m.manager_email===e).length}명)</option>`).join("")}
   </select></label>`;
-  return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명`,'<button class="soft" data-refresh="members">새로고침</button>')+
+  const depCount=all.filter(m=>m.dep_requested_at).length;
+  return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명${depCount?` · <b class="depreqcount">감가상각 입력 요청 ${depCount}명</b>`:""}`,'<button class="soft" data-refresh="members">새로고침</button>')+
     `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="상호, 원장 이름" value="${safe(memberFilter)}"></label></div>
     <div class="scroll"><table class="admintable membertable"><thead><tr><th>상호 · 원장</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
     <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로 볼 수 있습니다. 내가 담당하는 회원은 <b>편집</b> 버튼으로 감가상각 리셋(전년도 말 감가상각 잔액)을 입력할 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
@@ -1085,7 +1124,7 @@ function adminsPage(){
     ${adminCache.admins.map(a=>`<tr><td>${a.name?safe(a.name):'<span class="muted">미입력</span>'}</td><td class="emailcell">${safe(a.email)}</td><td><span class="rolebadge small">${roleName[a.role]||a.role}</span></td><td>${a.signed_up?"가입 완료":'<span class="muted">아직 가입 전</span>'}</td><td>${safe(a.invited_by||"—")}</td><td>${when(a.created_at)}</td><td>${a.role==="master"?"":`<button class="soft delete-row" data-remove-admin="${safe(a.email)}">해제</button>`}</td></tr>`).join("")}
     </tbody></table></div></section>`;
 }
-const actionName={link:"공동명의 연결",unlink:"공동명의 해제",share:"손익분배비율 변경",depreset:"감가상각 리셋 입력",assign:"담당 지정",unassign:"담당 해제",opened:"개업일 수정",summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
+const actionName={depclear:"감가상각 요청 완료",link:"공동명의 연결",unlink:"공동명의 해제",share:"손익분배비율 변경",depreset:"감가상각 리셋 입력",assign:"담당 지정",unassign:"담당 해제",opened:"개업일 수정",summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
 function logsPage(){
   if(!adminCache.logs){ loadAdmin("logs"); return heading("관리 기록","불러오는 중입니다…"); }
   return heading("관리 기록","관리자가 회원 정보를 열람·편집·삭제한 기록입니다. (최근 200건)",'<button class="soft" data-refresh="logs">새로고침</button>')+
@@ -1367,6 +1406,8 @@ document.addEventListener("click",event=>{
   if(button.dataset.review) reviewMember(button.dataset.target,button.dataset.review);
   if(button.dataset.setOpened) setOpened(button.dataset.setOpened);
   if(button.hasAttribute("data-share")){ shareTaxchart(); return; }
+  if(button.hasAttribute("data-dep-request")){ requestDepInput(); return; }
+  if(button.dataset.depDone){ clearDepRequest(button.dataset.depDone); return; }
   if(button.dataset.jointLink){ openJointLink(button.dataset.jointLink); return; }
   if(button.dataset.jointShare){ changeJointShare(button.dataset.jointShare); return; }
   if(button.dataset.jointUnlink){ unlinkJoint(button.dataset.jointUnlink); return; }
@@ -2035,6 +2076,7 @@ async function enterApp(account){
     showGate(account,profile);
     return;
   }
+  myProfile = profile;
   await loadLedger(account);
 }
 async function loadLedger(account){
