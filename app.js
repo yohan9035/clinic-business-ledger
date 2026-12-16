@@ -1313,11 +1313,32 @@ function setAuthMode(mode, message = ""){
 function showAuthMessage(message, ok = false){
   authMessage.textContent = message;
   authMessage.classList.toggle("ok", ok);
+  showResend(false);
 }
+function showResend(show){
+  const b = document.querySelector("#resendConfirm");
+  if(b) b.hidden = !show;
+}
+document.querySelector("#resendConfirm").addEventListener("click",async()=>{
+  const email = authEmail.value.trim();
+  if(!/^\S+@\S+\.\S+$/.test(email)) return showAuthMessage("이메일 주소를 확인해 주세요.");
+  const b = document.querySelector("#resendConfirm");
+  b.disabled = true;
+  try {
+    const {error} = await db.auth.resend({type:"signup",email,options:{emailRedirectTo:pageAddress}});
+    if(error) throw error;
+    showAuthMessage("확인 메일을 다시 보냈습니다. 몇 분 안에 오지 않으면 스팸함을 확인해 주세요. (다시 보내기는 1분에 한 번 가능합니다)", true);
+  } catch(error){
+    showAuthMessage(koreanError(error));
+    showResend(true);
+  } finally {
+    setTimeout(()=>{ b.disabled = false; }, 60000);
+  }
+});
 function koreanError(error){
   const text = String(error?.message || error || "");
   if(/invalid login credentials/i.test(text)) return "이메일 또는 비밀번호가 맞지 않습니다.";
-  if(/email not confirmed/i.test(text)) return "가입 확인 메일의 링크를 먼저 눌러 주세요.";
+  if(/email not confirmed/i.test(text)) return "가입 확인 메일의 링크를 먼저 눌러 주세요. 메일을 못 받았다면 아래 버튼으로 다시 보낼 수 있습니다.";
   if(/already registered|already been registered|already exists/i.test(text)) return "이미 가입된 이메일입니다. 로그인해 주세요.";
   if(/rate limit|too many|security purposes/i.test(text)) return "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.";
   if(/pwned|leaked|compromised|known to be weak|easy to guess/i.test(text)) return "이 비밀번호는 다른 곳에서 유출된 적이 있어 사용할 수 없습니다. 다른 비밀번호로 정해 주세요.";
@@ -1353,10 +1374,16 @@ authForm.addEventListener("submit",async event=>{
     } else if(authMode === "signup"){
       const {data:result,error} = await db.auth.signUp({email,password,options:{emailRedirectTo:pageAddress}});
       if(error) throw error;
-      if(!result.session){
+      if(result.user && Array.isArray(result.user.identities) && result.user.identities.length === 0){
+        // 이미 인증까지 끝난 이메일: Supabase는 메일을 보내지 않는다
         setAuthMode("login");
         authEmail.value = email;
-        showAuthMessage("확인 메일을 보냈습니다. 메일의 링크를 누른 뒤 로그인해 주세요.", true);
+        showAuthMessage("이미 가입된 이메일입니다. 확인 메일은 다시 보내지 않으니 바로 로그인해 주세요. 비밀번호가 기억나지 않으면 아래 '비밀번호를 잊으셨나요?'를 눌러 주세요.");
+      } else if(!result.session){
+        setAuthMode("login");
+        authEmail.value = email;
+        showAuthMessage("확인 메일을 보냈습니다. 메일의 링크를 누른 뒤 로그인해 주세요. 메일이 안 보이면 스팸함도 확인해 주세요.", true);
+        showResend(true);
       }
     } else if(authMode === "reset"){
       const {error} = await db.auth.resetPasswordForEmail(email,{redirectTo:pageAddress});
@@ -1373,6 +1400,7 @@ authForm.addEventListener("submit",async event=>{
     }
   } catch(error) {
     showAuthMessage(koreanError(error));
+    if(/email not confirmed/i.test(String(error?.message||""))) showResend(true);
   } finally {
     authSubmit.disabled = false;
   }
@@ -1626,7 +1654,7 @@ gateCard.addEventListener("submit",async event=>{
 gateCard.addEventListener("click",async event=>{
   const action=event.target.closest("[data-gate]")?.dataset.gate;
   if(!action) return;
-  if(action==="logout"){ await db.auth.signOut(); leaveApp(); return; }
+  if(action==="logout"){ await signOutHere(); leaveApp(); return; }
   if(action==="withdraw"){ await withdrawAccount(); return; }
   if(action==="edit"){ showGate(user,gateProfile,true); return; }
   if(action==="cancel"){ showGate(user,gateProfile); return; }
@@ -1694,6 +1722,18 @@ async function loadLedger(account){
 }
 let signedOutNotice = "";
 let signedOutError = "";
+// 로그아웃: 서버 응답이 실패해도 이 기기의 로그인 정보는 반드시 지운다
+async function signOutHere(){
+  try {
+    const {error} = await db.auth.signOut();
+    if(error) throw error;
+  } catch {
+    try { await db.auth.signOut({scope:"local"}); } catch {}
+  }
+  try {
+    Object.keys(localStorage).filter(k=>/^sb-.*-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k));
+  } catch {}
+}
 function leaveApp(){
   user = null;
   adminRole = null;
@@ -1725,7 +1765,7 @@ document.querySelector("#logout").addEventListener("click",async()=>{
     await flush();
     if(dirty && !confirm("아직 저장되지 않은 내용이 있습니다. 그래도 로그아웃할까요?")) return;
   }
-  await db.auth.signOut();
+  await signOutHere();
   leaveApp();
 });
 // A mail link that expired or was already used comes back with an error in the address.

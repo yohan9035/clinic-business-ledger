@@ -52,3 +52,4 @@
 .membertable{min-width:1180px}.statusbadge{white-space:nowrap}.membertable td:nth-child(7),.membertable td:nth-child(8){white-space:nowrap}.membertable th{white-space:nowrap}.membertable .actions{min-width:200px}.managerselect{max-width:170px}
 .fieldhelp{display:block;margin-top:6px;font-size:12.5px;line-height:1.5;color:#b45309;font-weight:500}
 .adminnamelink{display:none}body.admin-mode .adminnamelink{display:inline-block}
+.resendbtn{width:100%;margin-top:8px}
