@@ -1408,16 +1408,28 @@ authForm.addEventListener("submit",async event=>{
 // ---------- 한 기기만 로그인 · 자동 로그아웃 ----------
 // 로그인 폼이나 메일 링크로 막 들어온 경우에만 이 기기를 "현재 기기"로 등록한다.
 let claimPending = /access_token=|[?&]code=/.test(location.hash + location.search);
+// 서버 응답이 오지 않으면 무한정 기다리지 않는다
+function withTimeout(promise, ms = 15000){
+  return Promise.race([promise, new Promise((_,reject)=>setTimeout(()=>reject(new Error("timeout")), ms))]);
+}
+let enterSeq = 0;
+function enterStalled(seq){
+  if(seq !== enterSeq) return;
+  user = null;
+  document.body.classList.remove("gated");
+  document.body.classList.add("signed-out");
+  showAuthMessage("서버 응답이 늦어 로그인을 마치지 못했습니다. 다른 창이나 탭에 택스차트가 열려 있다면 닫고, 다시 로그인해 주세요.");
+}
 async function claimSession(){
   try {
-    const {error} = await db.rpc("claim_session");
+    const {error} = await withTimeout(db.rpc("claim_session"));
     if(error) return;
-    await db.auth.signOut({scope:"others"});   // 다른 기기의 로그인 유지 토큰을 끊는다
+    await withTimeout(db.auth.signOut({scope:"others"}));   // 다른 기기의 로그인 유지 토큰을 끊는다
   } catch {}
 }
 async function stillCurrentSession(){
   try {
-    const {data:current,error} = await db.rpc("is_current_session");
+    const {data:current,error} = await withTimeout(db.rpc("is_current_session"));
     return error ? true : current !== false;    // 확인할 수 없으면 막지 않는다
   } catch { return true; }
 }
@@ -1465,12 +1477,15 @@ function wantsAdmin(){
   try { return sessionStorage.getItem(adminFlag) === "1"; } catch { return false; }
 }
 async function enterAdmin(account){
+  const seq = ++enterSeq;
   user = account;
   if(!(await startSession())) return;
+  if(seq !== enterSeq) return;
   showAuthMessage("관리자 권한을 확인하는 중…", true);
   let role = null;
-  try { role = await adminCall("admin_role"); } catch { role = null; }
-  if(user?.id !== account.id) return;
+  try { role = await withTimeout(adminCall("admin_role")); }
+  catch(error){ if(error?.message === "timeout") return enterStalled(seq); role = null; }
+  if(seq !== enterSeq || user?.id !== account.id) return;
   if(role !== "master" && role !== "viewer"){
     try { sessionStorage.removeItem(adminFlag); } catch {}
     user = null;
@@ -1669,15 +1684,21 @@ gateCard.addEventListener("click",async event=>{
   }
 });
 async function enterApp(account){
-  if(user?.id === account.id) return;
+  // 방금 로그인 버튼을 눌렀다면(claimPending) 이전 시도가 멈춰 있어도 처음부터 다시 진행한다
+  if(user?.id === account.id && !claimPending) return;
   if(wantsAdmin()) return enterAdmin(account);
+  const seq = ++enterSeq;
   user = account;
   if(!(await startSession())) return;
+  if(seq !== enterSeq) return;
   showAuthMessage("회원 정보를 확인하는 중…", true);
-  const {data:profile,error:profileError} = await db.from("profiles")
-    .select("clinic_name,owner_name,business_number,phone,opened_on,status,reject_reason,submitted_at")
-    .eq("user_id",account.id).maybeSingle();
-  if(user?.id !== account.id) return;
+  let profile = null, profileError = null;
+  try {
+    ({data:profile,error:profileError} = await withTimeout(db.from("profiles")
+      .select("clinic_name,owner_name,business_number,phone,opened_on,status,reject_reason,submitted_at")
+      .eq("user_id",account.id).maybeSingle()));
+  } catch { return enterStalled(seq); }
+  if(seq !== enterSeq || user?.id !== account.id) return;
   if(profileError){
     user = null;
     showAuthMessage("회원 정보를 불러오지 못했습니다. 잠시 후 다시 로그인해 주세요. (" + profileError.message + ")");
@@ -1692,9 +1713,13 @@ async function enterApp(account){
   await loadLedger(account);
 }
 async function loadLedger(account){
+  const seq = enterSeq;
   document.body.classList.remove("gated");
   showAuthMessage("가계부를 불러오는 중…", true);
-  const {data:row,error} = await db.from("ledgers").select("data").eq("user_id",account.id).maybeSingle();
+  let row = null, error = null;
+  try { ({data:row,error} = await withTimeout(db.from("ledgers").select("data").eq("user_id",account.id).maybeSingle())); }
+  catch { return enterStalled(seq); }
+  if(seq !== enterSeq) return;
   if(user?.id !== account.id) return;
   if(error){
     signedOutError = "";
