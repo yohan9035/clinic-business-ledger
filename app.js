@@ -1402,7 +1402,7 @@ const toggleMode = document.querySelector("#toggleMode");
 const forgot = document.querySelector("#forgot");
 const pageAddress = location.origin + location.pathname;
 const authModes = {
-  login:{title:"로그인",hint:"가계부를 보려면 로그인하세요.",button:"로그인",email:true,password:true,toggle:"처음이신가요? 회원가입",next:"signup",forgot:true},
+  login:{title:"로그인",hint:"내 차트를 보려면 로그인하세요.",button:"로그인",email:true,password:true,toggle:"처음이신가요? 회원가입",next:"signup",forgot:true},
   signup:{title:"회원가입",hint:"이메일과 비밀번호(영문과 숫자를 섞어 8자 이상)로 가입하세요.",button:"가입하기",email:true,password:true,toggle:"이미 계정이 있나요? 로그인",next:"login",forgot:false},
   reset:{title:"비밀번호 재설정",hint:"가입한 이메일로 재설정 링크를 보내 드립니다.",button:"재설정 메일 보내기",email:true,password:false,toggle:"로그인으로 돌아가기",next:"login",forgot:false},
   admin:{title:"관리자 로그인",hint:"관리자 권한이 있는 계정으로 로그인하세요.",button:"관리자 로그인",email:true,password:true,toggle:"일반 로그인으로 돌아가기",next:"login",forgot:true},
@@ -1709,7 +1709,7 @@ function validBizNo(value){
   sum+=Math.floor(+d[8]*5/10);
   return (10-sum%10)%10===+d[9];
 }
-const gateBrand='<div class="brand"><span class="brandmark"><img src="assets/taxdoctor-logo.jpg" alt="택스닥터 로고"></span><div><strong>택스차트</strong><small>사업자용 가계부</small></div></div>';
+const gateBrand='<div class="brand"><span class="brandmark"><img src="assets/taxdoctor-logo.jpg" alt="택스닥터 로고"></span><div><strong>택스차트</strong><small>기록하면 세금이 보이는 차트</small></div></div>';
 function gateFooter(){
   return `<div class="gatefoot"><span>${safe(user?.email||"")}</span><span><button type="button" class="linkbtn" data-gate="logout">로그아웃</button><button type="button" class="linkbtn withdraw" data-gate="withdraw">회원 탈퇴</button></span></div>
     <p class="hint gatecontact">문의: 택스닥터 석혜승원장 <a href="tel:01039275196">010-3927-5196</a></p>`;
