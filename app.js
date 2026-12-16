@@ -834,7 +834,7 @@ function membersPage(){
   return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명`,'<button class="soft" data-refresh="members">새로고침</button>')+
     `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="이메일, 한의원, 원장, 사업자번호, 전화번호" value="${safe(memberFilter)}"></label></div>
     <div class="scroll"><table class="admintable membertable"><thead><tr><th>이메일</th><th>사업장 · 원장 · 전화</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
-    <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로만 볼 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당은 ‘내가 담당’으로 자기 자신만 지정할 수 있습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
+    <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로만 볼 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
     <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">중복</span> 표시가 붙습니다.</p></section>`;
 }
 async function reviewMember(target,decision){
