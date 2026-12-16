@@ -414,15 +414,19 @@ $$;
 -- 10. 관리자 활동 기록 보기 (마스터만, 최근 200건)
 drop function if exists public.admin_recent_logs();
 create function public.admin_recent_logs()
-returns table (admin_email text, action text, target_email text, at timestamptz, admin_name text)
+returns table (admin_email text, action text, target_email text, at timestamptz, admin_name text, target_name text)
 language plpgsql security definer set search_path = ''
 as $$
 begin
   perform public.admin_require('master');
   return query
-    select g.admin_email, g.action, g.target_email, g.at, a.name
+    select g.admin_email, g.action, g.target_email, g.at, a.name,
+           coalesce(nullif(trim(coalesce(p.clinic_name, '') || ' ' || coalesce(p.owner_name || ' 원장', '')), ''), ta.name)
     from public.admin_logs g
     left join public.admins a on a.email = g.admin_email
+    left join auth.users tu on lower(tu.email) = lower(g.target_email)
+    left join public.profiles p on p.user_id = tu.id
+    left join public.admins ta on ta.email = lower(g.target_email)
     order by g.at desc
     limit 200;
 end;

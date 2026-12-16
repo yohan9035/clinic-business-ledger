@@ -740,13 +740,17 @@ function openedCell(m){
   return `<strong>${n<1?"개업 예정":n+"년차"}</strong><br><span class="muted small nowrap">${safe(String(m.opened_on).replace(/-/g,"."))} 개업</span> ${fix}`;
 }
 let managerFilter="all";
+// 회원 표시 이름: 한의원 · 원장 (정보 미제출이면 이메일)
+const adminNameOf=email=>(adminCache.managers||[]).find(a=>a.email===String(email||"").toLowerCase())?.name||"";
+const memberLabel=m=>m.clinic_name?`${m.clinic_name} ${m.owner_name||""} 원장`.trim():(m.admin_role&&adminNameOf(m.email))||(m.email||"");
+const memberMatches=(m,q)=>!q||[m.clinic_name,m.owner_name].some(v=>String(v||"").toLowerCase().replace(/\s/g,"").includes(q.replace(/\s/g,"")));
 const myEmail=()=>String(user?.email||"").toLowerCase();
 function managerCell(m){
   const current=m.manager_email||"";
   const admins=adminCache.managers;
   if(!admins){ loadAdminsQuietly(); return current?safe(m.manager_name||current):'<span class="unassigned">미지정</span>'; }
   const list=admins.some(a=>a.email===current)||!current?admins:[{email:current,name:m.manager_name},...admins];
-  return `<select class="managerselect${current?"":" none"}" data-assign="${m.user_id}" aria-label="${safe(m.email)} 담당 관리자">
+  return `<select class="managerselect${current?"":" none"}" data-assign="${m.user_id}" aria-label="${safe(memberLabel(m))} 담당 관리자">
     <option value="" ${current?"":"selected"}>미지정</option>
     ${list.map(a=>`<option value="${safe(a.email)}" ${a.email===current?"selected":""}>${safe(a.name||a.email)}${a.email===myEmail()?" (나)":a.role==="master"?" (마스터)":""}</option>`).join("")}
   </select>`;
@@ -791,7 +795,7 @@ function memberRows(){
     : managerFilter==="none" ? !m.manager_email
     : m.manager_email===managerFilter;
   const list=all.filter(m=>(memberStatusFilter==="all" || memberStatus(m)===memberStatusFilter) && byManager(m) &&
-    (!q || [m.email,m.clinic_name,m.owner_name,m.business_number,m.phone,m.manager_email,m.manager_name].some(v=>String(v||"").toLowerCase().includes(q))));
+    memberMatches(m,q));
   if(!list.length) return `<tr><td colspan="8" class="empty">${q||memberStatusFilter!=="all"||managerFilter!=="all"?"조건에 맞는 회원이 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
   const master=adminRole==="master";
   return list.map(m=>{
@@ -801,14 +805,13 @@ function memberRows(){
       : st==="approved" ? `<button class="soft delete-row" data-review="rejected" data-target="${m.user_id}">승인 취소</button>`
       : `<button class="primary small" data-review="approved" data-target="${m.user_id}">승인</button>`) : "";
     return `<tr class="${st==="pending"?"pendingrow":""}">
-    <td class="emailcell">${safe(m.email)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}${m.confirmed?"":'<br><span class="muted">메일 미인증</span>'}</td>
-    <td>${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name)} 원장<br><span class="muted nowrap">${safe(m.phone||"")}</span>`:'<span class="muted">—</span>'}</td>
+    <td>${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name)} 원장`:(m.admin_role&&adminNameOf(m.email)?`<strong>${safe(adminNameOf(m.email))}</strong>`:`<span class="muted">정보 미제출</span><br><span class="muted small">${safe(m.email)}</span>`)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}${m.confirmed?"":'<br><span class="muted small">메일 미인증</span>'}</td>
     <td>${m.business_number?`${safe(m.business_number)}${bizCount[m.business_number]>1?' <span class="dupbadge">중복</span>':""}`:'<span class="muted">—</span>'}</td>
     <td>${openedCell(m)}</td>
     <td class="managercell">${managerCell(m)}</td>
     <td><span class="statusbadge ${st}">${statusName[st]}</span>${st==="rejected"&&m.reject_reason?`<br><span class="muted small">${safe(m.reject_reason)}</span>`:""}${m.submitted_at?`<br><span class="muted small">제출 ${when(m.submitted_at)}</span>`:""}</td>
     <td><span class="muted small">가입 ${when(m.joined_at)}<br>로그인 ${when(m.last_sign_in_at)}</span></td>
-    <td class="actions"><div class="actionbtns">${review}<button class="soft" data-view-member="${m.user_id}" data-email="${safe(m.email)}">보기</button>${master?`<button class="soft" data-edit-member="${m.user_id}" data-email="${safe(m.email)}">편집</button>${m.admin_role?"":`<button class="soft delete-row" data-delete-member="${m.user_id}" data-email="${safe(m.email)}">탈퇴</button>`}`:""}</div></td>
+    <td class="actions"><div class="actionbtns">${review}<button class="soft" data-view-member="${m.user_id}" data-email="${safe(memberLabel(m))}">보기</button>${master?`<button class="soft" data-edit-member="${m.user_id}" data-email="${safe(memberLabel(m))}">편집</button>${m.admin_role?"":`<button class="soft delete-row" data-delete-member="${m.user_id}" data-email="${safe(m.clinic_name||m.email)}" data-label="${safe(memberLabel(m))}">탈퇴</button>`}`:""}</div></td>
   </tr>`;}).join("");
 }
 function updatePendingBadge(){
@@ -833,15 +836,15 @@ function membersPage(){
     ${managers.filter(e=>e!==myEmail()).map(e=>`<option value="${safe(e)}" ${managerFilter===e?"selected":""}>${safe(all.find(m=>m.manager_email===e)?.manager_name||e)} (${all.filter(m=>m.manager_email===e).length}명)</option>`).join("")}
   </select></label>`;
   return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명`,'<button class="soft" data-refresh="members">새로고침</button>')+
-    `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="이메일, 한의원, 원장, 사업자번호, 전화번호, 담당자" value="${safe(memberFilter)}"></label></div>
-    <div class="scroll"><table class="admintable membertable"><thead><tr><th>이메일</th><th>사업장 · 원장 · 전화</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
+    `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="한의원 이름, 원장 이름" value="${safe(memberFilter)}"></label></div>
+    <div class="scroll"><table class="admintable membertable"><thead><tr><th>한의원 · 원장</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
     <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로만 볼 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
     <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">중복</span> 표시가 붙습니다.</p></section>`;
 }
 async function reviewMember(target,decision){
   const m=(adminCache.members||[]).find(x=>x.user_id===target);
   if(!m) return;
-  const who=`${m.clinic_name} ${m.owner_name} 원장 (${m.email})`;
+  const who=memberLabel(m);
   let reason=null;
   if(decision==="approved"){
     if(!confirm(`${who}\n사업자등록번호 ${m.business_number}\n\n승인하면 바로 택스차트를 이용할 수 있습니다. 승인할까요?`)) return;
@@ -870,7 +873,7 @@ function logsPage(){
   if(!adminCache.logs){ loadAdmin("logs"); return heading("관리 기록","불러오는 중입니다…"); }
   return heading("관리 기록","관리자가 회원 정보를 열람·편집·삭제한 기록입니다. (최근 200건)",'<button class="soft" data-refresh="logs">새로고침</button>')+
     `<section class="panel"><div class="scroll"><table class="admintable"><thead><tr><th>일시</th><th>관리자</th><th>작업</th><th>대상</th></tr></thead><tbody>
-    ${adminCache.logs.length?adminCache.logs.map(g=>`<tr><td>${when(g.at)}</td><td class="emailcell">${g.admin_name?`<b>${safe(g.admin_name)}</b><br>`:""}${safe(g.admin_email)}</td><td>${actionName[g.action]||safe(g.action)}</td><td class="emailcell">${safe(g.target_email||"—")}</td></tr>`).join(""):'<tr><td colspan="4" class="empty">기록이 없습니다.</td></tr>'}
+    ${adminCache.logs.length?adminCache.logs.map(g=>`<tr><td>${when(g.at)}</td><td>${safe(g.admin_name||g.admin_email)}</td><td>${actionName[g.action]||safe(g.action)}</td><td>${safe(g.target_name||g.target_email||"—")}</td></tr>`).join(""):'<tr><td colspan="4" class="empty">기록이 없습니다.</td></tr>'}
     </tbody></table></div><p class="hint">개인정보 보호를 위해 관리 기록은 지울 수 없게 되어 있습니다.</p></section>`;
 }
 // ---------- 소득률 분석 (관리자·마스터) ----------
@@ -903,7 +906,7 @@ function analysisRowsData(){
   const q=analysisState.q.trim().toLowerCase();
   const list=analysisMemo.rows.filter(m=>{
     if(analysisState.approvedOnly && m.status!=="approved") return false;
-    if(q && ![m.email,m.clinic_name,m.owner_name].some(v=>String(v||"").toLowerCase().includes(q))) return false;
+    if(!memberMatches(m,q)) return false;
     const r=m.summary.rate;
     if(min!==null && (r===null || r<min)) return false;
     if(max!==null && (r===null || r>max)) return false;
@@ -922,13 +925,12 @@ function analysisSummary(list){
 function analysisRows(list){
   if(!list.length) return '<tr><td colspan="8" class="empty">조건에 맞는 회원이 없습니다.</td></tr>';
   return list.map(m=>{const t=m.summary; return `<tr>
-    <td>${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name||"")} 원장`:'<span class="muted">정보 미제출</span>'}${m.status&&m.status!=="approved"?`<br><span class="statusbadge ${m.status}">${statusName[m.status]}</span>`:""}</td>
-    <td class="emailcell">${safe(m.email)}</td>
+    <td>${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name||"")} 원장`:`<span class="muted">정보 미제출</span><br><span class="muted small">${safe(m.email)}</span>`}${m.status&&m.status!=="approved"?`<br><span class="statusbadge ${m.status}">${statusName[m.status]}</span>`:""}</td>
     <td class="num">${t.months}개월</td>
     <td class="num">${money(t.sales)}</td><td class="num">${money(t.cost)}</td>
     <td class="num ${t.income<0?"negative":""}">${money(t.income)}</td>
     <td class="num"><span class="ratecell"><b style="width:${t.rate===null?0:Math.max(0,Math.min(100,t.rate))}%"></b><em>${pct(t.rate)}</em></span></td>
-    <td><button class="soft" data-view-member="${m.user_id}" data-email="${safe(m.email)}">보기</button></td></tr>`;}).join("");
+    <td><button class="soft" data-view-member="${m.user_id}" data-email="${safe(memberLabel(m))}">보기</button></td></tr>`;}).join("");
 }
 function refreshAnalysis(){
   const list=analysisRowsData();
@@ -944,11 +946,11 @@ function analysisPage(){
       <label>계산 기준${sel("basis",[["entered","입력한 금액 (현재까지)"],["projection","연말 예상 (미입력 월 평균)"]])}</label>
       <label>소득률<span class="rangeinputs"><input data-analysis="min" inputmode="decimal" placeholder="예: 40" value="${safe(analysisState.min)}"><span>% 이상</span><input data-analysis="max" inputmode="decimal" placeholder="" value="${safe(analysisState.max)}"><span>% 이하</span></span></label>
       <label>정렬${sel("sort",[["rate","소득률 높은 순"],["rateAsc","소득률 낮은 순"],["sales","매출 많은 순"],["income","소득 많은 순"]])}</label>
-      <label>검색<input type="search" data-analysis="q" placeholder="한의원, 원장, 이메일" value="${safe(analysisState.q)}"></label>
+      <label>검색<input type="search" data-analysis="q" placeholder="한의원 이름, 원장 이름" value="${safe(analysisState.q)}"></label>
       <label class="checkline"><input type="checkbox" data-analysis="approvedOnly" ${analysisState.approvedOnly?"checked":""}>승인된 회원만</label>
     </div>
     <p class="analysissummary" id="analysisSummary">${analysisSummary(list)}</p>
-    <div class="scroll"><table class="admintable"><thead><tr><th>사업장 · 원장</th><th>이메일</th><th class="num">입력 월</th><th class="num">매출</th><th class="num">비용</th><th class="num">소득</th><th class="num">소득률</th><th>가계부</th></tr></thead><tbody id="analysisRows">${analysisRows(list)}</tbody></table></div>
+    <div class="scroll"><table class="admintable"><thead><tr><th>한의원 · 원장</th><th class="num">입력 월</th><th class="num">매출</th><th class="num">비용</th><th class="num">소득</th><th class="num">소득률</th><th>가계부</th></tr></thead><tbody id="analysisRows">${analysisRows(list)}</tbody></table></div>
     <p class="hint">회원 가계부 화면과 같은 계산식(정기결제·인건비·사대보험·감가상각·원장 보험료 추정 포함)으로 계산합니다. 소득률 = 소득 ÷ 매출. 매출이 없는 회원은 소득률 조건을 넣으면 목록에서 빠집니다. 이 화면을 열면 관리 기록에 남습니다.</p></section>`;
 }
 async function openMember(id,email,readOnly){
@@ -984,11 +986,13 @@ async function exitMember(nextTab=viewingMember?.back||"members"){
   render();
   window.scrollTo(0,0);
 }
-async function deleteMember(id,email){
-  const answer=prompt(`${email} 회원을 탈퇴시키면 계정과 가계부가 영구 삭제되며 되돌릴 수 없습니다.\n계속하려면 회원 이메일을 그대로 입력하세요.`);
+async function deleteMember(id,confirmText,label){
+  const byEmail=confirmText.includes("@");
+  const what=byEmail?"회원 이메일":"한의원 이름";
+  const answer=prompt(`${label||confirmText} 회원을 탈퇴시키면 계정과 가계부가 영구 삭제되며 되돌릴 수 없습니다.\n계속하려면 ${what}(${confirmText})을 그대로 입력하세요.`);
   if(answer===null) return;
-  if(answer.trim().toLowerCase()!==email.toLowerCase()){ alert("이메일이 일치하지 않아 취소했습니다."); return; }
-  try { await adminCall("admin_delete_member",{target:id}); alert(`${email} 회원을 탈퇴 처리했습니다.`); }
+  if(answer.trim().toLowerCase()!==confirmText.trim().toLowerCase()){ alert(`${what}이 일치하지 않아 취소했습니다.`); return; }
+  try { await adminCall("admin_delete_member",{target:id}); alert(`${label||confirmText} 회원을 탈퇴 처리했습니다.`); }
   catch(error){ alert("탈퇴 처리에 실패했습니다. ("+error.message+")"); }
   adminCache.members=null; adminCache.logs=null;
   render();
@@ -1062,7 +1066,7 @@ document.addEventListener("click",event=>{
   if(button.dataset.refresh){ adminCache[button.dataset.refresh]=null; if(button.dataset.refresh==="members") adminCache.managers=null; render(); }
   if(button.dataset.viewMember) openMember(button.dataset.viewMember,button.dataset.email,true);
   if(button.dataset.editMember) openMember(button.dataset.editMember,button.dataset.email,false);
-  if(button.dataset.deleteMember) deleteMember(button.dataset.deleteMember,button.dataset.email);
+  if(button.dataset.deleteMember) deleteMember(button.dataset.deleteMember,button.dataset.email,button.dataset.label);
   if(button.dataset.removeAdmin) removeAdmin(button.dataset.removeAdmin);
   if(button.hasAttribute("data-exit-member")) exitMember();
   if(button.dataset.review) reviewMember(button.dataset.target,button.dataset.review);
@@ -1462,7 +1466,7 @@ function openAdminMode(account){
   const role = adminRole;
   document.body.classList.remove("gated");
   gateCard.innerHTML = "";
-  document.querySelector("#accountEmail").textContent = `${adminName} · ${account.email || ""}`;
+  document.querySelector("#accountEmail").textContent = adminName;
   document.querySelector("#accountRole").textContent = roleName[role];
   document.body.classList.remove("signed-out");
   document.body.classList.add("admin-mode");
@@ -1511,7 +1515,7 @@ async function changeAdminName(){
   try {
     await adminCall("admin_set_my_name",{new_name:name.trim()});
     adminName=name.trim();
-    document.querySelector("#accountEmail").textContent = `${adminName} · ${user?.email || ""}`;
+    document.querySelector("#accountEmail").textContent = adminName;
     adminCache.managers=null; adminCache.members=null; adminCache.admins=null; adminCache.logs=null;
     render();
   } catch(error){ alert("이름을 바꾸지 못했습니다. ("+error.message+")"); }
