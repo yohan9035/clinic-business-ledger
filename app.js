@@ -143,15 +143,21 @@ function payrollBreakdown(payroll){
     <div><dt>월 비용 반영액 (차인지급액 + 보험료 추정액)</dt><dd>${money(result.cost)}</dd></div>
   </dl>`;
 }
+// 2026년 건강보험 보수월액 하한·상한 (보건복지부 고시, 2026년 1월분부터)
+const healthBaseLimits = {min:280667,max:127725731};
 function ownerInsurance(annualIncome,displayMonth){
   const base=Math.max(0,annualIncome/12);
+  // 국민연금 기준소득월액 하한·상한: 2026년 6월까지 40만~637만 원, 7월부터 41만~659만 원
   const pensionMin=displayMonth<7?400000:410000;
   const pensionMax=displayMonth<7?6370000:6590000;
   const pensionBase=Math.min(pensionMax,Math.max(pensionMin,Math.floor(base/1000)*1000));
+  const healthBase=Math.min(healthBaseLimits.max,Math.max(healthBaseLimits.min,Math.floor(base)));
+  const health=Math.floor(healthBase*insuranceRates.health);
   return {
     pension:Math.floor(pensionBase*insuranceRates.pension),
-    health:Math.floor(base*insuranceRates.health),
-    care:Math.floor(base*insuranceRates.care)
+    health,
+    // 장기요양보험료 = 건강보험료 × (0.9448% ÷ 7.19%)
+    care:Math.floor(health*insuranceRates.care/insuranceRates.health)
   };
 }
 function yearLedger(y){
