@@ -646,6 +646,96 @@ $$;
 revoke execute on function public.admin_clear_dep_request(uuid) from public, anon;
 grant execute on function public.admin_clear_dep_request(uuid) to authenticated;
 
+-- ========== 새 가입 신청 알림 메일 (마스터에게) ==========
+-- Resend API 키는 Supabase Vault에 'resend_api_key' 이름으로 넣어 두어야 보냅니다. 키가 없으면 조용히 건너뜁니다.
+do $$ begin
+  create extension if not exists pg_net;
+exception when others then
+  raise notice 'pg_net 확장을 켤 수 없어 알림 메일을 보내지 않습니다: %', sqlerrm;
+end $$;
+
+create or replace function public.html_text(v text)
+returns text
+language sql immutable set search_path = ''
+as $$
+  select replace(replace(replace(replace(coalesce(v, ''), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '&quot;')
+$$;
+
+-- 마스터 전원에게 메일 보내기 (보냈으면 true)
+create or replace function public.mail_masters(subject text, html text)
+returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  api_key text;
+  recipients jsonb;
+begin
+  select ds.decrypted_secret into api_key from vault.decrypted_secrets ds where ds.name = 'resend_api_key' limit 1;
+  if api_key is null or api_key = '' then return false; end if;
+  select jsonb_agg(a.email order by a.email) into recipients from public.admins a where a.role = 'master';
+  if recipients is null then return false; end if;
+  perform net.http_post(
+    url := 'https://api.resend.com/emails',
+    headers := jsonb_build_object('Authorization', 'Bearer ' || api_key, 'Content-Type', 'application/json'),
+    body := jsonb_build_object('from', '택스차트 <no-reply@taxchart.kr>', 'to', recipients, 'subject', subject, 'html', html)
+  );
+  return true;
+exception when others then
+  raise warning '알림 메일을 보내지 못했습니다: %', sqlerrm;
+  return false;
+end;
+$$;
+revoke execute on function public.mail_masters(text, text) from public, anon, authenticated;
+
+create or replace function public.notify_new_profile()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  member_mail text;
+begin
+  if new.status <> 'pending' then return new; end if;
+  if tg_op = 'UPDATE' and old.status = 'pending' and old.submitted_at is not distinct from new.submitted_at then return new; end if;
+  select u.email into member_mail from auth.users u where u.id = new.user_id;
+  perform public.mail_masters(
+    '[택스차트] 새 가입 신청 · ' || coalesce(new.clinic_name, '') || ' ' || coalesce(new.owner_name, '') || ' 원장',
+    '<div style="font-family:''Apple SD Gothic Neo'',''Malgun Gothic'',sans-serif;max-width:480px;padding:20px;color:#14213d">'
+    || '<p style="font-size:18px;font-weight:bold;color:#1c2f96;margin:0 0 14px">새 가입 신청이 들어왔습니다</p>'
+    || '<table style="font-size:14px;line-height:1.8;border-collapse:collapse">'
+    || '<tr><td style="color:#56627a;padding-right:14px">상호</td><td><b>' || public.html_text(new.clinic_name) || '</b></td></tr>'
+    || '<tr><td style="color:#56627a;padding-right:14px">원장</td><td>' || public.html_text(new.owner_name) || '</td></tr>'
+    || '<tr><td style="color:#56627a;padding-right:14px">사업자번호</td><td>' || public.html_text(new.business_number) || '</td></tr>'
+    || '<tr><td style="color:#56627a;padding-right:14px">개업일</td><td>' || coalesce(to_char(new.opened_on, 'YYYY.MM.DD'), '—') || '</td></tr>'
+    || '<tr><td style="color:#56627a;padding-right:14px">이메일</td><td>' || public.html_text(member_mail) || '</td></tr>'
+    || '</table>'
+    || '<p style="margin:20px 0"><a href="https://taxchart.kr/?admin" style="display:inline-block;background:#1c2f96;color:#fff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:bold">관리자 화면에서 승인하기</a></p>'
+    || '<p style="font-size:12px;color:#56627a">택스차트 관리자 알림 · 이 메일은 발신 전용입니다.</p></div>'
+  );
+  return new;
+exception when others then
+  return new;   -- 메일이 실패해도 가입 신청은 그대로 진행
+end;
+$$;
+revoke execute on function public.notify_new_profile() from public, anon, authenticated;
+drop trigger if exists profiles_notify_new on public.profiles;
+create trigger profiles_notify_new after insert or update of status, submitted_at on public.profiles
+  for each row execute function public.notify_new_profile();
+
+-- 관리자: 알림 메일 시험 보내기 (마스터만)
+create or replace function public.admin_test_notify()
+returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('master');
+begin
+  return public.mail_masters('[택스차트] 알림 메일 시험',
+    '<p style="font-family:sans-serif;font-size:15px">택스차트 새 가입 알림 메일이 잘 설정되었습니다.</p>');
+end;
+$$;
+revoke execute on function public.admin_test_notify() from public, anon;
+grant execute on function public.admin_test_notify() to authenticated;
+
 -- ========== 4. 관리자 기능 ==========
 -- 6. 회원 가계부 열람 (마스터·관리자, 기록 남김)
 create or replace function public.admin_get_ledger(target uuid)

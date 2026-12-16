@@ -1002,6 +1002,15 @@ function depRequestCell(m){
   const canClear = adminRole==="master" || m.manager_email===myEmail();
   return `<div class="depreqbadge">감가상각 입력 요청 · ${m.dep_request_year}년<span class="muted small"> ${when(m.dep_requested_at)}</span>${canClear?`<button class="linkbtn" data-dep-done="${m.user_id}">요청 완료</button>`:""}</div>`;
 }
+async function testNotify(button){
+  const msg=document.querySelector("#testNotifyMsg");
+  button.disabled=true;
+  try {
+    const sent=await adminCall("admin_test_notify");
+    msg.textContent=sent?"시험 메일을 보냈습니다. 1~2분 안에 마스터 메일함을 확인해 주세요. (스팸함도 확인)":"보내지 못했습니다. Supabase Vault에 resend_api_key가 있는지 확인해 주세요.";
+  } catch(error){ msg.textContent="보내지 못했습니다. install.sql을 다시 실행했는지 확인해 주세요. ("+error.message+")"; }
+  setTimeout(()=>{ button.disabled=false; },5000);
+}
 async function clearDepRequest(id){
   if(!confirm("감가상각 입력 요청을 완료 처리할까요?\n(리셋을 입력하면 자동으로 완료됩니다)")) return;
   try { await adminCall("admin_clear_dep_request",{target:id}); adminCache.members=null; render(); }
@@ -1120,6 +1129,9 @@ function adminsPage(){
     <form class="inviteform" id="inviteForm"><input type="email" id="inviteEmail" placeholder="초대할 이메일 주소" required><button class="primary" type="submit">초대하기</button></form>
     <p class="hint">초대한 관리자는 모든 회원의 가계부를 <b>읽기 전용</b>으로 볼 수 있고, 자기가 담당하는 회원의 <b>감가상각 리셋</b>만 입력할 수 있습니다. 편집·탈퇴·관리자 초대는 마스터만 할 수 있습니다.</p>
     <p class="hint">초대받은 사람은 택스차트에 <b>같은 이메일로 회원가입</b>(이미 회원이면 생략)한 뒤, 로그인 화면 아래의 <b>관리자 로그인</b>으로 들어오면 됩니다. 초대 메일은 자동으로 가지 않으니 직접 알려 주세요.</p></section>
+    <section class="panel"><h2>새 가입 알림 메일</h2>
+    <p class="hint">새 회원이 사업장 정보를 제출해 <b>승인 대기</b>가 되면 마스터 계정 이메일로 알림 메일이 갑니다. Supabase Vault에 Resend 키(resend_api_key)를 넣어 두어야 보내집니다.</p>
+    <button class="soft" type="button" data-test-notify>알림 메일 시험 보내기</button> <span class="hint" id="testNotifyMsg"></span></section>
     <section class="panel"><h2>관리자 명단</h2><div class="scroll"><table class="admintable"><thead><tr><th>이름</th><th>이메일</th><th>권한</th><th>가입 여부</th><th>초대한 사람</th><th>등록일</th><th>관리</th></tr></thead><tbody>
     ${adminCache.admins.map(a=>`<tr><td>${a.name?safe(a.name):'<span class="muted">미입력</span>'}</td><td class="emailcell">${safe(a.email)}</td><td><span class="rolebadge small">${roleName[a.role]||a.role}</span></td><td>${a.signed_up?"가입 완료":'<span class="muted">아직 가입 전</span>'}</td><td>${safe(a.invited_by||"—")}</td><td>${when(a.created_at)}</td><td>${a.role==="master"?"":`<button class="soft delete-row" data-remove-admin="${safe(a.email)}">해제</button>`}</td></tr>`).join("")}
     </tbody></table></div></section>`;
@@ -1406,6 +1418,7 @@ document.addEventListener("click",event=>{
   if(button.dataset.review) reviewMember(button.dataset.target,button.dataset.review);
   if(button.dataset.setOpened) setOpened(button.dataset.setOpened);
   if(button.hasAttribute("data-share")){ shareTaxchart(); return; }
+  if(button.hasAttribute("data-test-notify")){ testNotify(button); return; }
   if(button.hasAttribute("data-dep-request")){ requestDepInput(); return; }
   if(button.dataset.depDone){ clearDepRequest(button.dataset.depDone); return; }
   if(button.dataset.jointLink){ openJointLink(button.dataset.jointLink); return; }
@@ -1694,6 +1707,11 @@ function koreanError(error){
 toggleMode.addEventListener("click",()=>setAuthMode(authModes[authMode].next));
 forgot.addEventListener("click",()=>setAuthMode("reset"));
 document.querySelector("#adminLogin").addEventListener("click",()=>{ setAuthMode("admin"); authEmail.focus(); });
+// 알림 메일의 '관리자 화면에서 승인하기' 링크(?admin)로 들어오면 관리자 로그인으로 시작
+if(/[?&]admin(=|&|$)/.test(location.search)){
+  setAuthMode("admin");
+  try { history.replaceState(null, "", location.pathname + location.hash); } catch {}
+}
 authForm.addEventListener("submit",async event=>{
   event.preventDefault();
   signedOutNotice = "";
