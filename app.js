@@ -118,30 +118,56 @@ function payrollFor(y,m){
 }
 // 2026 reference rates. Staff estimates apply a single base to the payroll total.
 const insuranceRates = {pension:0.095,health:0.0719,care:0.009448,employment:0.0115,accident:0.0066};
-function employerInsurance(gross){
+// 국민연금 기준소득월액 상한 (1인당): 2026년 6월까지 637만 원, 7월부터 659만 원
+const pensionCap = m => m<7 ? 6370000 : 6590000;
+// 상한을 넘는 직원(페이닥터 등)이 있으면, 그 직원들은 1인당 상한까지만 국민연금·건강보험 기준으로 잡는다.
+function highEarners(payroll,m){
+  const gross=numeric(payroll.gross);
+  const on=payroll.highOn==="1";
+  const count=on ? Math.max(0,Math.floor(numeric(payroll.highCount))) : 0;
+  const highGross=on ? Math.min(numeric(payroll.highGross),gross) : 0;
+  if(!count || !highGross) return {active:false,gross,pensionBase:gross,healthBase:gross};
+  const normal=gross-highGross;
+  const pensionHigh=Math.min(highGross,count*pensionCap(m));
+  const healthHigh=Math.min(highGross,count*healthBaseLimits.max);
+  return {active:true,count,highGross,gross,pensionBase:normal+pensionHigh,healthBase:normal+healthHigh,
+    saved:highGross-pensionHigh,underCap:highGross<count*pensionCap(m)};
+}
+function employerInsurance(payroll,m){
+  const h=highEarners(payroll,m);
   return {
-    pension:Math.floor(gross*insuranceRates.pension/2),
-    health:Math.floor(gross*insuranceRates.health/2),
-    care:Math.floor(gross*insuranceRates.care/2),
-    employment:Math.floor(gross*insuranceRates.employment),
-    accident:Math.floor(gross*insuranceRates.accident)
+    pension:Math.floor(h.pensionBase*insuranceRates.pension/2),
+    health:Math.floor(h.healthBase*insuranceRates.health/2),
+    care:Math.floor(h.healthBase*insuranceRates.care/2),
+    employment:Math.floor(h.gross*insuranceRates.employment),
+    accident:Math.floor(h.gross*insuranceRates.accident)
   };
 }
 function insuranceTotal(parts){
   return Object.values(parts).reduce((sum,amount)=>sum+amount,0);
 }
-function payrollAmounts(payroll){
-  const gross=numeric(payroll.gross);
+function payrollAmounts(payroll,m){
   const net=numeric(payroll.net);
-  const estimate=insuranceTotal(employerInsurance(gross));
-  return {estimate,cost:net+estimate};
+  const parts=employerInsurance(payroll,m);
+  const estimate=insuranceTotal(parts);
+  return {estimate,parts,cost:net+estimate};
 }
 function payrollBreakdown(payroll){
-  const result=payrollAmounts(payroll);
+  const result=payrollAmounts(payroll,month);
+  const h=highEarners(payroll,month);
+  const p=result.parts;
+  const note=h.active
+    ? (h.underCap
+      ? `<p class="hint warn">입력한 급여총액 합계가 1인당 ${pensionCap(month)/10000}만 원보다 적어 상한이 적용되지 않았습니다. 상한을 넘는 직원만 입력했는지 확인해 주세요.</p>`
+      : `<p class="hint ok">상한을 넘는 직원 ${h.count}명은 국민연금을 1인당 ${pensionCap(month)/10000}만 원까지만 계산했습니다. 사업주 부담 국민연금이 월 ${money(Math.floor(h.saved*insuranceRates.pension/2))} 줄었습니다.</p>`)
+    : "";
   return `<dl class="payroll-breakdown">
-    <div><dt>직원분 사업주 부담 보험료 추정액</dt><dd>${money(result.estimate)}</dd></div>
+    <div><dt>사업주 부담 국민연금</dt><dd>${money(p.pension)}</dd></div>
+    <div><dt>사업주 부담 건강보험·장기요양</dt><dd>${money(p.health+p.care)}</dd></div>
+    <div><dt>사업주 부담 고용보험·산재보험</dt><dd>${money(p.employment+p.accident)}</dd></div>
+    <div><dt>직원분 사업주 부담 보험료 추정액 합계</dt><dd>${money(result.estimate)}</dd></div>
     <div><dt>월 비용 반영액 (차인지급액 + 보험료 추정액)</dt><dd>${money(result.cost)}</dd></div>
-  </dl>`;
+  </dl>${note}`;
 }
 // 2026년 건강보험 보수월액 하한·상한 (보건복지부 고시, 2026년 1월분부터)
 const healthBaseLimits = {min:280667,max:127725731};
@@ -200,7 +226,7 @@ function copyPreviousPayroll(){
   const values=data.entries[key(year,month)] ??= {};
   const current=values.payroll ?? {};
   if((current.gross || current.net) && !confirm(`${month}월에 이미 입력한 인건비가 있습니다. ${prev.m}월 금액으로 바꿀까요?`)) return;
-  values.payroll={gross:source.gross ?? "",net:source.net ?? ""};
+  values.payroll={gross:source.gross ?? "",net:source.net ?? "",highOn:source.highOn ?? "",highCount:source.highCount ?? "",highGross:source.highGross ?? ""};
   save();
   render();
   view.querySelector("[data-copy-payroll]")?.focus({preventScroll:true});
@@ -228,8 +254,16 @@ function payrollPanel(ledger){
     <div class="payroll-fields taxfields">
       ${input("gross","급여총합계 (세전)")}${input("net","차인지급액 (직원 실수령 합계)")}
     </div>
+    <div class="highearner">
+      <label class="checkline"><input type="checkbox" data-payroll-high ${payroll.highOn==="1"?"checked":""}>월 ${pensionCap(month)/10000}만 원을 넘는 직원이 있다면 체크해 주세요</label>
+      <div class="highfields" ${payroll.highOn==="1"?"":"hidden"}>
+        <p class="hint">국민연금은 직원 1명당 <b>기준소득월액 상한</b>까지만 보험료를 냅니다. (2026년 6월까지 637만 원, 7월부터 659만 원) 페이닥터처럼 한 달 급여(세전)가 상한을 넘는 직원이 있으면 그 직원들의 <b>인원수</b>와 <b>급여총액 합계</b>를 넣어 주세요. 그 직원들은 상한액까지만 국민연금을 계산해 비용이 실제에 가깝게 잡힙니다.</p>
+        <p class="hint">위의 <b>급여총합계</b>에는 이 직원들의 급여도 포함된 전체 금액을 그대로 두세요. 고용보험·산재보험은 상한이 없어 전체 급여로 계산합니다.</p>
+        <div class="taxfields"><label>상한 넘는 직원 수<input data-payroll="highCount" inputmode="numeric" placeholder="예: 1명" value="${fmt(payroll.highCount??"")}"></label><label>그 직원들의 급여총액 합계 (세전)<input data-payroll="highGross" inputmode="numeric" placeholder="0원" value="${fmt(payroll.highGross??"")}"></label></div>
+      </div>
+    </div>
     <div id="payrollResult" aria-live="polite">${payrollBreakdown(payroll)}</div>
-    <p class="hint">직원 부담 보험료와 급여 원천세는 차인지급액 기준 월 비용에 포함되지 않습니다. 2026년 상시근로자 150인 미만 보건업 기준을 급여총합계에 일괄 적용했습니다. 직원별 가입 여부, 비과세 보수, 상·하한과 지원금에 따라 실제 고지액은 달라집니다.</p>
+    <p class="hint">직원 부담 보험료와 급여 원천세는 차인지급액 기준 월 비용에 포함되지 않습니다. 2026년 상시근로자 150인 미만 보건업 기준을 급여총합계에 일괄 적용했습니다. 직원별 가입 여부, 비과세 보수, 하한과 지원금에 따라 실제 고지액은 달라집니다.</p>
     <div class="owner-insurance"><h4>원장 본인분 보험료 추정</h4>
       <div id="ownerResult" aria-live="polite">${ownerBreakdown(ledger)}</div>
       <p class="hint">연간 사업소득을 12개월로 나눠 2026년 기준 국민연금, 건강보험과 장기요양을 추정합니다. 건강보험 실제 고지액은 신고소득 적용 시점과 최저 보수 기준 등에 따라 달라집니다. 건강보험·장기요양은 해당 월 비용에, 국민연금은 연간 소득공제에 반영됩니다. 기존에 직접 입력한 같은 보험료가 있다면 중복 반영 여부를 확인하세요.</p>
@@ -372,7 +406,7 @@ function baseSummary(y,m){
   };
   const payroll=payrollFor(y,m);
   addCost("직원 인건비","차인지급액",numeric(payroll.net));
-  addCost("직원 인건비","사업주 부담 보험료 추정액",payrollAmounts(payroll).estimate);
+  addCost("직원 인건비","사업주 부담 보험료 추정액",payrollAmounts(payroll,m).estimate);
   let recurringTotal = 0;
   let hasManual = false;
   for (const [type,{title,label}] of Object.entries(types)){
@@ -1093,6 +1127,17 @@ view.addEventListener("input",event=>{
     save();
     refreshEntryTotals();
     document.querySelector("#assetSummary").innerHTML=assetSummary();
+  }
+  if(input.hasAttribute("data-payroll-high")){
+    const values=data.entries[key(year,month)] ??= {};
+    const payroll=values.payroll ??= {};
+    payroll.highOn=input.checked?"1":"";
+    view.querySelector(".highfields").hidden=!input.checked;
+    save();
+    refreshEntryTotals();
+    document.querySelector("#payrollResult").innerHTML=payrollBreakdown(payroll);
+    if(input.checked) view.querySelector('[data-payroll="highCount"]')?.focus();
+    return;
   }
   if(input.dataset.payroll){
     const values=data.entries[key(year,month)] ??= {};
