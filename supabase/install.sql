@@ -441,7 +441,20 @@ grant execute on function public.admin_invite(text) to authenticated;
 grant execute on function public.admin_remove(text) to authenticated;
 grant execute on function public.admin_recent_logs() to authenticated;
 
--- 담당 관리자 지정: 마스터는 누구든, 관리자는 자기 자신만 지정·해제 (기록 남김)
+-- 담당자 선택용 관리자 이메일 목록 (모든 관리자)
+create or replace function public.admin_manager_choices()
+returns table (email text, role text)
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform public.admin_require('viewer');
+  return query select a.email, a.role from public.admins a order by (a.role = 'master') desc, a.email;
+end;
+$$;
+revoke execute on function public.admin_manager_choices() from public, anon;
+grant execute on function public.admin_manager_choices() to authenticated;
+
+-- 담당 관리자 지정·교체: 모든 관리자가 아무 관리자나 지정할 수 있음 (기록 남김)
 create or replace function public.admin_assign(target uuid, manager text)
 returns void
 language plpgsql security definer set search_path = ''
@@ -458,9 +471,6 @@ begin
     raise exception '회원을 찾을 수 없습니다';
   end if;
   select mm.manager_email into current_manager from public.member_managers mm where mm.user_id = target;
-  if my_role <> 'master' and not (clean = me or (clean is null and current_manager = me)) then
-    raise exception '관리자는 자기 자신만 담당으로 지정하거나 해제할 수 있습니다' using errcode = '42501';
-  end if;
   if clean is not null and not exists (select 1 from public.admins a where a.email = clean) then
     raise exception '관리자로 등록된 이메일이 아닙니다';
   end if;

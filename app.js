@@ -36,7 +36,7 @@ const key = (y,m) => y+"-"+m;
 let user = null;
 let adminRole = null;      // "master" | "viewer" | null
 let viewingMember = null;  // {id,email,readOnly} while an admin opens a member ledger
-const adminCache = {members:null,analysis:null,admins:null,logs:null};
+const adminCache = {members:null,analysis:null,admins:null,managers:null,logs:null};
 let memberFilter = "";
 const adminFlag = "taxchart-admin-login";
 let saveTimer = null;
@@ -742,24 +742,19 @@ let managerFilter="all";
 const myEmail=()=>String(user?.email||"").toLowerCase();
 function managerCell(m){
   const current=m.manager_email||"";
-  if(adminRole==="master"){
-    const admins=adminCache.admins;
-    if(!admins){ loadAdminsQuietly(); return current?safe(current):'<span class="unassigned">미지정</span>'; }
-    return `<select class="managerselect" data-assign="${m.user_id}" aria-label="${safe(m.email)} 담당 관리자">
-      <option value="" ${current?"":"selected"}>미지정</option>
-      ${admins.map(a=>`<option value="${safe(a.email)}" ${a.email===current?"selected":""}>${safe(a.email)}${a.role==="master"?" (마스터)":""}</option>`).join("")}
-    </select>`;
-  }
-  const mine=current===myEmail();
-  return `${current?`<span class="${mine?"mine":""}">${mine?"나":safe(current)}</span>`:'<span class="unassigned">미지정</span>'}<br>${
-    mine?`<button class="linkbtn small" data-assign-self="${m.user_id}" data-value="">담당 해제</button>`
-    : current?"":`<button class="linkbtn small" data-assign-self="${m.user_id}" data-value="${safe(myEmail())}">내가 담당</button>`}`;
+  const admins=adminCache.managers;
+  if(!admins){ loadAdminsQuietly(); return current?safe(current):'<span class="unassigned">미지정</span>'; }
+  const list=admins.some(a=>a.email===current)||!current?admins:[{email:current},...admins];
+  return `<select class="managerselect${current?"":" none"}" data-assign="${m.user_id}" aria-label="${safe(m.email)} 담당 관리자">
+    <option value="" ${current?"":"selected"}>미지정</option>
+    ${list.map(a=>`<option value="${safe(a.email)}" ${a.email===current?"selected":""}>${a.email===myEmail()?"나 · ":""}${safe(a.email)}${a.role==="master"?" (마스터)":""}</option>`).join("")}
+  </select>`;
 }
 let adminsLoading=false;
 async function loadAdminsQuietly(){
-  if(adminsLoading || adminCache.admins) return;
+  if(adminsLoading || adminCache.managers) return;
   adminsLoading=true;
-  try { adminCache.admins=await adminCall("admin_list_admins") ?? []; } catch { adminCache.admins=[]; }
+  try { adminCache.managers=await adminCall("admin_manager_choices") ?? []; } catch { adminCache.managers=[]; }
   adminsLoading=false;
   if(tab==="members" && !viewingMember && document.querySelector("#memberRows")) document.querySelector("#memberRows").innerHTML=memberRows();
 }
@@ -839,7 +834,7 @@ function membersPage(){
   return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명`,'<button class="soft" data-refresh="members">새로고침</button>')+
     `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="이메일, 한의원, 원장, 사업자번호, 전화번호" value="${safe(memberFilter)}"></label></div>
     <div class="scroll"><table class="admintable membertable"><thead><tr><th>이메일</th><th>사업장 · 원장 · 전화</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
-    <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정할 수 있습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로만 볼 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당은 ‘내가 담당’으로 자기 자신만 지정할 수 있습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
+    <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로만 볼 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당은 ‘내가 담당’으로 자기 자신만 지정할 수 있습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
     <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">중복</span> 표시가 붙습니다.</p></section>`;
 }
 async function reviewMember(target,decision){
@@ -1001,7 +996,7 @@ async function removeAdmin(email){
   if(!confirm(`${email} 관리자를 해제할까요? 해제하면 회원 정보를 볼 수 없게 됩니다.`)) return;
   try { await adminCall("admin_remove",{old_email:email}); }
   catch(error){ alert("해제하지 못했습니다. ("+error.message+")"); }
-  adminCache.admins=null; adminCache.logs=null;
+  adminCache.admins=null; adminCache.managers=null; adminCache.logs=null;
   render();
 }
 async function inviteAdmin(email){
@@ -1009,7 +1004,7 @@ async function inviteAdmin(email){
     await adminCall("admin_invite",{new_email:email});
     alert(`${email} 을(를) 관리자로 초대했습니다. 같은 이메일로 회원가입한 뒤 관리자 로그인으로 들어오도록 알려 주세요.`);
   } catch(error){ alert("초대하지 못했습니다. ("+error.message+")"); return; }
-  adminCache.admins=null; adminCache.logs=null;
+  adminCache.admins=null; adminCache.managers=null; adminCache.logs=null;
   render();
 }
 function toggleRecurring(i){
@@ -1063,14 +1058,13 @@ document.addEventListener("click",event=>{
     if(adminTabs.includes(tab)) adminCache[tab]=null;
     render();window.scrollTo(0,0);
   }
-  if(button.dataset.refresh){ adminCache[button.dataset.refresh]=null; if(button.dataset.refresh==="members") adminCache.admins=null; render(); }
+  if(button.dataset.refresh){ adminCache[button.dataset.refresh]=null; if(button.dataset.refresh==="members") adminCache.managers=null; render(); }
   if(button.dataset.viewMember) openMember(button.dataset.viewMember,button.dataset.email,true);
   if(button.dataset.editMember) openMember(button.dataset.editMember,button.dataset.email,false);
   if(button.dataset.deleteMember) deleteMember(button.dataset.deleteMember,button.dataset.email);
   if(button.dataset.removeAdmin) removeAdmin(button.dataset.removeAdmin);
   if(button.hasAttribute("data-exit-member")) exitMember();
   if(button.dataset.review) reviewMember(button.dataset.target,button.dataset.review);
-  if(button.dataset.assignSelf!=null) assignManager(button.dataset.assignSelf,button.dataset.value);
   if(button.dataset.setOpened) setOpened(button.dataset.setOpened);
   if(button.dataset.memberFilter){ memberStatusFilter=button.dataset.memberFilter; render(); }
   if(button.dataset.addEntry) addEntrySlot(button.dataset.addEntry);
@@ -1644,7 +1638,7 @@ function leaveApp(){
   user = null;
   adminRole = null;
   viewingMember = null;
-  adminCache.members = adminCache.analysis = adminCache.admins = adminCache.logs = null;
+  adminCache.members = adminCache.analysis = adminCache.admins = adminCache.managers = adminCache.logs = null;
   analysisMemo.key = null;
   memberFilter = "";
   memberStatusFilter = "all";
