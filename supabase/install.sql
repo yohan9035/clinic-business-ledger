@@ -66,6 +66,7 @@ create table if not exists public.admins (
   invited_by text,
   created_at timestamptz not null default now()
 );
+alter table public.admins add column if not exists name text check (name is null or char_length(name) between 1 and 30);
 alter table public.admins enable row level security;
 revoke all on table public.admins from anon, authenticated;
 
@@ -269,7 +270,7 @@ returns table (user_id uuid, email text, joined_at timestamptz, last_sign_in_at 
                confirmed boolean, saved_at timestamptz, admin_role text,
                clinic_name text, owner_name text, business_number text, phone text,
                status text, reject_reason text, submitted_at timestamptz, reviewed_at timestamptz,
-               opened_on date, manager_email text)
+               opened_on date, manager_email text, manager_name text)
 language plpgsql security definer set search_path = ''
 as $$
 begin
@@ -279,12 +280,13 @@ begin
            u.email_confirmed_at is not null, l.updated_at, a.role,
            p.clinic_name, p.owner_name, p.business_number, p.phone,
            p.status, p.reject_reason, p.submitted_at, p.reviewed_at,
-           p.opened_on, mm.manager_email
+           p.opened_on, mm.manager_email, ma.name
     from auth.users u
     left join public.ledgers l on l.user_id = u.id
     left join public.admins a on a.email = lower(u.email)
     left join public.profiles p on p.user_id = u.id
     left join public.member_managers mm on mm.user_id = u.id
+    left join public.admins ma on ma.email = mm.manager_email
     order by (p.status = 'pending') desc nulls last, u.created_at desc;
 end;
 $$;
@@ -358,15 +360,17 @@ end;
 $$;
 
 -- 9. 관리자 명단 보기·초대·해제 (마스터만)
-create or replace function public.admin_list_admins()
-returns table (email text, role text, invited_by text, created_at timestamptz, signed_up boolean)
+drop function if exists public.admin_list_admins();
+create function public.admin_list_admins()
+returns table (email text, role text, invited_by text, created_at timestamptz, signed_up boolean, name text)
 language plpgsql security definer set search_path = ''
 as $$
 begin
   perform public.admin_require('master');
   return query
     select a.email, a.role, a.invited_by, a.created_at,
-           exists (select 1 from auth.users u where lower(u.email) = a.email and u.email_confirmed_at is not null)
+           exists (select 1 from auth.users u where lower(u.email) = a.email and u.email_confirmed_at is not null),
+           a.name
     from public.admins a
     order by a.role, a.created_at;
 end;
@@ -408,15 +412,17 @@ end;
 $$;
 
 -- 10. 관리자 활동 기록 보기 (마스터만, 최근 200건)
-create or replace function public.admin_recent_logs()
-returns table (admin_email text, action text, target_email text, at timestamptz)
+drop function if exists public.admin_recent_logs();
+create function public.admin_recent_logs()
+returns table (admin_email text, action text, target_email text, at timestamptz, admin_name text)
 language plpgsql security definer set search_path = ''
 as $$
 begin
   perform public.admin_require('master');
   return query
-    select g.admin_email, g.action, g.target_email, g.at
+    select g.admin_email, g.action, g.target_email, g.at, a.name
     from public.admin_logs g
+    left join public.admins a on a.email = g.admin_email
     order by g.at desc
     limit 200;
 end;
@@ -441,14 +447,47 @@ grant execute on function public.admin_invite(text) to authenticated;
 grant execute on function public.admin_remove(text) to authenticated;
 grant execute on function public.admin_recent_logs() to authenticated;
 
+-- 로그인한 관리자 본인 정보 (권한, 이름)
+create or replace function public.admin_me()
+returns table (email text, role text, name text)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('viewer');
+begin
+  return query select a.email, a.role, a.name from public.admins a where a.email = me;
+end;
+$$;
+revoke execute on function public.admin_me() from public, anon;
+grant execute on function public.admin_me() to authenticated;
+
+-- 관리자 본인 이름 입력·수정
+create or replace function public.admin_set_my_name(new_name text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('viewer');
+  clean text := trim(coalesce(new_name, ''));
+begin
+  if char_length(clean) < 1 or char_length(clean) > 30 then
+    raise exception '이름을 1~30자로 입력해 주세요';
+  end if;
+  update public.admins a set name = clean where a.email = me;
+end;
+$$;
+revoke execute on function public.admin_set_my_name(text) from public, anon;
+grant execute on function public.admin_set_my_name(text) to authenticated;
+
 -- 담당자 선택용 관리자 이메일 목록 (모든 관리자)
-create or replace function public.admin_manager_choices()
-returns table (email text, role text)
+drop function if exists public.admin_manager_choices();
+create function public.admin_manager_choices()
+returns table (email text, role text, name text)
 language plpgsql security definer set search_path = ''
 as $$
 begin
   perform public.admin_require('viewer');
-  return query select a.email, a.role from public.admins a order by (a.role = 'master') desc, a.email;
+  return query select a.email, a.role, a.name from public.admins a order by (a.role = 'master') desc, a.name nulls last, a.email;
 end;
 $$;
 revoke execute on function public.admin_manager_choices() from public, anon;

@@ -35,6 +35,7 @@ const key = (y,m) => y+"-"+m;
 // Cloud saving: changes are grouped and sent to Supabase shortly after typing stops.
 let user = null;
 let adminRole = null;      // "master" | "viewer" | null
+let adminName = "";
 let viewingMember = null;  // {id,email,readOnly} while an admin opens a member ledger
 const adminCache = {members:null,analysis:null,admins:null,managers:null,logs:null};
 let memberFilter = "";
@@ -743,11 +744,11 @@ const myEmail=()=>String(user?.email||"").toLowerCase();
 function managerCell(m){
   const current=m.manager_email||"";
   const admins=adminCache.managers;
-  if(!admins){ loadAdminsQuietly(); return current?safe(current):'<span class="unassigned">미지정</span>'; }
-  const list=admins.some(a=>a.email===current)||!current?admins:[{email:current},...admins];
+  if(!admins){ loadAdminsQuietly(); return current?safe(m.manager_name||current):'<span class="unassigned">미지정</span>'; }
+  const list=admins.some(a=>a.email===current)||!current?admins:[{email:current,name:m.manager_name},...admins];
   return `<select class="managerselect${current?"":" none"}" data-assign="${m.user_id}" aria-label="${safe(m.email)} 담당 관리자">
     <option value="" ${current?"":"selected"}>미지정</option>
-    ${list.map(a=>`<option value="${safe(a.email)}" ${a.email===current?"selected":""}>${a.email===myEmail()?"나 · ":""}${safe(a.email)}${a.role==="master"?" (마스터)":""}</option>`).join("")}
+    ${list.map(a=>`<option value="${safe(a.email)}" ${a.email===current?"selected":""}>${safe(a.name||a.email)}${a.email===myEmail()?" (나)":a.role==="master"?" (마스터)":""}</option>`).join("")}
   </select>`;
 }
 let adminsLoading=false;
@@ -790,7 +791,7 @@ function memberRows(){
     : managerFilter==="none" ? !m.manager_email
     : m.manager_email===managerFilter;
   const list=all.filter(m=>(memberStatusFilter==="all" || memberStatus(m)===memberStatusFilter) && byManager(m) &&
-    (!q || [m.email,m.clinic_name,m.owner_name,m.business_number,m.phone,m.manager_email].some(v=>String(v||"").toLowerCase().includes(q))));
+    (!q || [m.email,m.clinic_name,m.owner_name,m.business_number,m.phone,m.manager_email,m.manager_name].some(v=>String(v||"").toLowerCase().includes(q))));
   if(!list.length) return `<tr><td colspan="8" class="empty">${q||memberStatusFilter!=="all"||managerFilter!=="all"?"조건에 맞는 회원이 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
   const master=adminRole==="master";
   return list.map(m=>{
@@ -829,10 +830,10 @@ function membersPage(){
     <option value="all" ${managerFilter==="all"?"selected":""}>전체</option>
     <option value="mine" ${managerFilter==="mine"?"selected":""}>내 담당 (${mineCount}명)</option>
     <option value="none" ${managerFilter==="none"?"selected":""}>미지정 (${noneCount}명)</option>
-    ${managers.filter(e=>e!==myEmail()).map(e=>`<option value="${safe(e)}" ${managerFilter===e?"selected":""}>${safe(e)} (${all.filter(m=>m.manager_email===e).length}명)</option>`).join("")}
+    ${managers.filter(e=>e!==myEmail()).map(e=>`<option value="${safe(e)}" ${managerFilter===e?"selected":""}>${safe(all.find(m=>m.manager_email===e)?.manager_name||e)} (${all.filter(m=>m.manager_email===e).length}명)</option>`).join("")}
   </select></label>`;
   return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명`,'<button class="soft" data-refresh="members">새로고침</button>')+
-    `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="이메일, 한의원, 원장, 사업자번호, 전화번호" value="${safe(memberFilter)}"></label></div>
+    `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="이메일, 한의원, 원장, 사업자번호, 전화번호, 담당자" value="${safe(memberFilter)}"></label></div>
     <div class="scroll"><table class="admintable membertable"><thead><tr><th>이메일</th><th>사업장 · 원장 · 전화</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
     <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로만 볼 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
     <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">중복</span> 표시가 붙습니다.</p></section>`;
@@ -860,8 +861,8 @@ function adminsPage(){
     <form class="inviteform" id="inviteForm"><input type="email" id="inviteEmail" placeholder="초대할 이메일 주소" required><button class="primary" type="submit">초대하기</button></form>
     <p class="hint">초대한 관리자는 모든 회원의 가계부를 <b>읽기 전용</b>으로 볼 수 있습니다. 편집·탈퇴·관리자 초대는 마스터만 할 수 있습니다.</p>
     <p class="hint">초대받은 사람은 택스차트에 <b>같은 이메일로 회원가입</b>(이미 회원이면 생략)한 뒤, 로그인 화면 아래의 <b>관리자 로그인</b>으로 들어오면 됩니다. 초대 메일은 자동으로 가지 않으니 직접 알려 주세요.</p></section>
-    <section class="panel"><h2>관리자 명단</h2><div class="scroll"><table class="admintable"><thead><tr><th>이메일</th><th>권한</th><th>가입 여부</th><th>초대한 사람</th><th>등록일</th><th>관리</th></tr></thead><tbody>
-    ${adminCache.admins.map(a=>`<tr><td class="emailcell">${safe(a.email)}</td><td><span class="rolebadge small">${roleName[a.role]||a.role}</span></td><td>${a.signed_up?"가입 완료":'<span class="muted">아직 가입 전</span>'}</td><td>${safe(a.invited_by||"—")}</td><td>${when(a.created_at)}</td><td>${a.role==="master"?"":`<button class="soft delete-row" data-remove-admin="${safe(a.email)}">해제</button>`}</td></tr>`).join("")}
+    <section class="panel"><h2>관리자 명단</h2><div class="scroll"><table class="admintable"><thead><tr><th>이름</th><th>이메일</th><th>권한</th><th>가입 여부</th><th>초대한 사람</th><th>등록일</th><th>관리</th></tr></thead><tbody>
+    ${adminCache.admins.map(a=>`<tr><td>${a.name?safe(a.name):'<span class="muted">미입력</span>'}</td><td class="emailcell">${safe(a.email)}</td><td><span class="rolebadge small">${roleName[a.role]||a.role}</span></td><td>${a.signed_up?"가입 완료":'<span class="muted">아직 가입 전</span>'}</td><td>${safe(a.invited_by||"—")}</td><td>${when(a.created_at)}</td><td>${a.role==="master"?"":`<button class="soft delete-row" data-remove-admin="${safe(a.email)}">해제</button>`}</td></tr>`).join("")}
     </tbody></table></div></section>`;
 }
 const actionName={assign:"담당 지정",unassign:"담당 해제",opened:"개업일 수정",summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
@@ -869,7 +870,7 @@ function logsPage(){
   if(!adminCache.logs){ loadAdmin("logs"); return heading("관리 기록","불러오는 중입니다…"); }
   return heading("관리 기록","관리자가 회원 정보를 열람·편집·삭제한 기록입니다. (최근 200건)",'<button class="soft" data-refresh="logs">새로고침</button>')+
     `<section class="panel"><div class="scroll"><table class="admintable"><thead><tr><th>일시</th><th>관리자</th><th>작업</th><th>대상</th></tr></thead><tbody>
-    ${adminCache.logs.length?adminCache.logs.map(g=>`<tr><td>${when(g.at)}</td><td class="emailcell">${safe(g.admin_email)}</td><td>${actionName[g.action]||safe(g.action)}</td><td class="emailcell">${safe(g.target_email||"—")}</td></tr>`).join(""):'<tr><td colspan="4" class="empty">기록이 없습니다.</td></tr>'}
+    ${adminCache.logs.length?adminCache.logs.map(g=>`<tr><td>${when(g.at)}</td><td class="emailcell">${g.admin_name?`<b>${safe(g.admin_name)}</b><br>`:""}${safe(g.admin_email)}</td><td>${actionName[g.action]||safe(g.action)}</td><td class="emailcell">${safe(g.target_email||"—")}</td></tr>`).join(""):'<tr><td colspan="4" class="empty">기록이 없습니다.</td></tr>'}
     </tbody></table></div><p class="hint">개인정보 보호를 위해 관리 기록은 지울 수 없게 되어 있습니다.</p></section>`;
 }
 // ---------- 소득률 분석 (관리자·마스터) ----------
@@ -1450,7 +1451,18 @@ async function enterAdmin(account){
   adminRole = role;
   authPassword.value = "";
   showAuthMessage("");
-  document.querySelector("#accountEmail").textContent = account.email || "";
+  let me = null;
+  try { me = (await adminCall("admin_me"))?.[0] || null; } catch { me = null; }
+  if(user?.id !== account.id) return;
+  adminName = String(me?.name || "").trim();
+  if(!adminName){ showAdminNameGate(account); return; }
+  openAdminMode(account);
+}
+function openAdminMode(account){
+  const role = adminRole;
+  document.body.classList.remove("gated");
+  gateCard.innerHTML = "";
+  document.querySelector("#accountEmail").textContent = `${adminName} · ${account.email || ""}`;
   document.querySelector("#accountRole").textContent = roleName[role];
   document.body.classList.remove("signed-out");
   document.body.classList.add("admin-mode");
@@ -1460,6 +1472,49 @@ async function enterAdmin(account){
   tab = "members";
   setStatus("관리자 모드");
   render();
+}
+// 관리자 첫 로그인: 이름 입력
+function showAdminNameGate(account){
+  document.body.classList.remove("signed-out");
+  document.body.classList.add("gated");
+  gateCard.innerHTML=`${gateBrand}<h1>관리자 정보 입력</h1>
+    <p class="hint">관리자로 처음 로그인하셨습니다. 이름을 입력해 주세요. 회원 목록의 담당자와 관리 기록에 이 이름이 표시됩니다.</p>
+    <form id="adminNameForm" class="gateform" novalidate>
+      <label>관리자 이름<input id="adminNameInput" maxlength="30" autocomplete="name" placeholder="예: 홍길동"></label>
+      <button class="primary" type="submit">저장하고 시작하기</button>
+    </form>
+    <p id="gateMessage" class="auth-message" role="alert"></p>
+    <div class="gatefoot"><span>${safe(account.email||"")} · ${safe(roleName[adminRole]||"")}</span><span><button type="button" class="linkbtn" data-gate="logout">로그아웃</button></span></div>`;
+  gateCard.querySelector("#adminNameInput").focus();
+}
+async function saveAdminName(event){
+  const input=gateCard.querySelector("#adminNameInput");
+  const name=input.value.trim();
+  if(!name) return gateMessage("이름을 입력해 주세요.");
+  const button=event.target.querySelector('button[type="submit"]');
+  button.disabled=true;
+  gateMessage("저장하는 중…",true);
+  try {
+    await adminCall("admin_set_my_name",{new_name:name});
+    adminName=name;
+    adminCache.managers=null; adminCache.members=null; adminCache.admins=null; adminCache.logs=null;
+    openAdminMode(user);
+  } catch(error){
+    button.disabled=false;
+    gateMessage("저장하지 못했습니다. ("+error.message+")");
+  }
+}
+async function changeAdminName(){
+  const name=prompt("관리자 이름을 입력해 주세요. (회원 목록 담당자와 관리 기록에 표시됩니다)",adminName);
+  if(name==null) return;
+  if(!name.trim()) return alert("이름을 입력해 주세요.");
+  try {
+    await adminCall("admin_set_my_name",{new_name:name.trim()});
+    adminName=name.trim();
+    document.querySelector("#accountEmail").textContent = `${adminName} · ${user?.email || ""}`;
+    adminCache.managers=null; adminCache.members=null; adminCache.admins=null; adminCache.logs=null;
+    render();
+  } catch(error){ alert("이름을 바꾸지 못했습니다. ("+error.message+")"); }
 }
 // ---------- 가입 승인 대기 화면 ----------
 const gateCard = document.querySelector("#gateCard");
@@ -1541,6 +1596,7 @@ gateCard.addEventListener("input",event=>{
 });
 gateCard.addEventListener("submit",async event=>{
   event.preventDefault();
+  if(event.target.id==="adminNameForm") return saveAdminName(event);
   const clinic=gateCard.querySelector("#pfClinic").value.trim();
   const owner=gateCard.querySelector("#pfOwner").value.trim();
   const bizno=gateCard.querySelector("#pfBizNo").value.trim();
@@ -1637,6 +1693,7 @@ let signedOutError = "";
 function leaveApp(){
   user = null;
   adminRole = null;
+  adminName = "";
   viewingMember = null;
   adminCache.members = adminCache.analysis = adminCache.admins = adminCache.managers = adminCache.logs = null;
   analysisMemo.key = null;
@@ -1754,3 +1811,4 @@ if(!db){
     },0);
   });
 }
+document.querySelector("#changeAdminName").addEventListener("click",changeAdminName);
