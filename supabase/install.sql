@@ -42,6 +42,34 @@ revoke execute on function public.is_current_session() from public, anon;
 grant execute on function public.is_current_session() to authenticated;
 
 -- 로그인 직후 호출: 이 기기를 현재 기기로 등록
+-- 1-3. 사용 현황 기록 (하루 단위 집계: 로그인 횟수, 가계부 저장 횟수)
+create table if not exists public.usage_daily (
+  day date not null,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  logins integer not null default 0,
+  saves integer not null default 0,
+  primary key (day, user_id)
+);
+alter table public.usage_daily enable row level security;
+revoke all on table public.usage_daily from anon, authenticated;
+
+create or replace function public.track_usage(who uuid, kind text)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  today date := (now() at time zone 'Asia/Seoul')::date;
+begin
+  if who is null then return; end if;
+  insert into public.usage_daily (day, user_id, logins, saves)
+  values (today, who, case when kind = 'login' then 1 else 0 end, case when kind = 'save' then 1 else 0 end)
+  on conflict (day, user_id) do update
+    set logins = public.usage_daily.logins + excluded.logins,
+        saves = public.usage_daily.saves + excluded.saves;
+end;
+$$;
+revoke execute on function public.track_usage(uuid, text) from public, anon, authenticated;
+
 create or replace function public.claim_session()
 returns void
 language plpgsql security definer set search_path = ''
@@ -54,10 +82,28 @@ begin
   end if;
   insert into public.active_sessions (user_id, session_id, updated_at) values (auth.uid(), sid, now())
   on conflict (user_id) do update set session_id = excluded.session_id, updated_at = now();
+  perform public.track_usage(auth.uid(), 'login');
 end;
 $$;
 revoke execute on function public.claim_session() from public, anon;
 grant execute on function public.claim_session() to authenticated;
+
+-- 회원 본인이 가계부를 저장할 때만 입력 횟수로 셉니다 (관리자 편집은 제외)
+create or replace function public.ledgers_track_save()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if auth.uid() = new.user_id and (tg_op = 'INSERT' or new.data is distinct from old.data) then
+    perform public.track_usage(new.user_id, 'save');
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function public.ledgers_track_save() from public, anon, authenticated;
+drop trigger if exists ledgers_track_save on public.ledgers;
+create trigger ledgers_track_save after insert or update on public.ledgers
+  for each row execute function public.ledgers_track_save();
 
 -- ========== 2. 관리자 ==========
 create table if not exists public.admins (
@@ -270,7 +316,7 @@ returns table (user_id uuid, email text, joined_at timestamptz, last_sign_in_at 
                confirmed boolean, saved_at timestamptz, admin_role text,
                clinic_name text, owner_name text, business_number text, phone text,
                status text, reject_reason text, submitted_at timestamptz, reviewed_at timestamptz,
-               opened_on date, manager_email text, manager_name text)
+               opened_on date, manager_email text, manager_name text, last_input_on date, last_login_on date)
 language plpgsql security definer set search_path = ''
 as $$
 begin
@@ -280,7 +326,9 @@ begin
            u.email_confirmed_at is not null, l.updated_at, a.role,
            p.clinic_name, p.owner_name, p.business_number, p.phone,
            p.status, p.reject_reason, p.submitted_at, p.reviewed_at,
-           p.opened_on, mm.manager_email, ma.name
+           p.opened_on, mm.manager_email, ma.name,
+           (select max(ud.day) from public.usage_daily ud where ud.user_id = u.id and ud.saves > 0),
+           (select max(ud.day) from public.usage_daily ud where ud.user_id = u.id and ud.logins > 0)
     from auth.users u
     left join public.ledgers l on l.user_id = u.id
     left join public.admins a on a.email = lower(u.email)
@@ -592,8 +640,9 @@ revoke execute on function public.admin_set_opened(uuid, date) from public, anon
 grant execute on function public.admin_set_opened(uuid, date) to authenticated;
 
 -- ========== 5. 소득률 분석 ==========
-create or replace function public.admin_all_ledgers()
-returns table (user_id uuid, email text, clinic_name text, owner_name text, status text, ledger jsonb)
+drop function if exists public.admin_all_ledgers();
+create function public.admin_all_ledgers()
+returns table (user_id uuid, email text, clinic_name text, owner_name text, status text, ledger jsonb, opened_on date)
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -601,7 +650,7 @@ declare
 begin
   insert into public.admin_logs (admin_email, action, target_email) values (me, 'summary', '전체 회원');
   return query
-    select u.id, u.email::text, p.clinic_name, p.owner_name, p.status, l.data
+    select u.id, u.email::text, p.clinic_name, p.owner_name, p.status, l.data, p.opened_on
     from public.ledgers l
     join auth.users u on u.id = l.user_id
     left join public.profiles p on p.user_id = l.user_id;
@@ -609,6 +658,68 @@ end;
 $$;
 revoke execute on function public.admin_all_ledgers() from public, anon;
 grant execute on function public.admin_all_ledgers() to authenticated;
+
+-- 사용 현황: 날짜별 (관리자 계정 제외, 한국 시간 기준)
+create or replace function public.admin_usage_daily(days integer default 30)
+returns table (day date, login_users integer, logins integer, input_users integer, saves integer)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('viewer');
+  today date := (now() at time zone 'Asia/Seoul')::date;
+  n integer := least(greatest(coalesce(days, 30), 1), 366);
+begin
+  return query
+    select d::date,
+           count(*) filter (where ud.logins > 0)::integer,
+           coalesce(sum(ud.logins), 0)::integer,
+           count(*) filter (where ud.saves > 0)::integer,
+           coalesce(sum(ud.saves), 0)::integer
+    from generate_series(today - (n - 1), today, interval '1 day') d
+    left join (
+      select x.* from public.usage_daily x
+      join auth.users u on u.id = x.user_id
+      where not exists (select 1 from public.admins a where a.email = lower(u.email))
+    ) ud on ud.day = d::date
+    group by d
+    order by d desc;
+end;
+$$;
+revoke execute on function public.admin_usage_daily(integer) from public, anon;
+grant execute on function public.admin_usage_daily(integer) to authenticated;
+
+-- 사용 현황 요약: 승인 회원 중 최근 N일 안에 입력·로그인한 회원 수
+create or replace function public.admin_usage_summary()
+returns table (approved integer, input7 integer, input30 integer, input90 integer, login7 integer, login30 integer, tracking_since date)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('viewer');
+  today date := (now() at time zone 'Asia/Seoul')::date;
+begin
+  return query
+    with members as (
+      select p.user_id from public.profiles p
+      join auth.users u on u.id = p.user_id
+      where p.status = 'approved' and not exists (select 1 from public.admins a where a.email = lower(u.email))
+    ), act as (
+      select ud.user_id,
+             max(ud.day) filter (where ud.saves > 0) as last_input,
+             max(ud.day) filter (where ud.logins > 0) as last_login
+      from public.usage_daily ud join members m on m.user_id = ud.user_id
+      group by ud.user_id
+    )
+    select (select count(*) from members)::integer,
+           (select count(*) from act where last_input > today - 7)::integer,
+           (select count(*) from act where last_input > today - 30)::integer,
+           (select count(*) from act where last_input > today - 90)::integer,
+           (select count(*) from act where last_login > today - 7)::integer,
+           (select count(*) from act where last_login > today - 30)::integer,
+           (select min(ud.day) from public.usage_daily ud);
+end;
+$$;
+revoke execute on function public.admin_usage_summary() from public, anon;
+grant execute on function public.admin_usage_summary() to authenticated;
 
 -- ========== 6. 회원 탈퇴 ==========
 -- 회원 탈퇴: 로그인한 본인 계정만 삭제합니다. 가계부(ledgers)는 계정과 함께 자동 삭제됩니다.

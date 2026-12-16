@@ -37,7 +37,7 @@ let user = null;
 let adminRole = null;      // "master" | "viewer" | null
 let adminName = "";
 let viewingMember = null;  // {id,email,readOnly} while an admin opens a member ledger
-const adminCache = {members:null,analysis:null,admins:null,managers:null,logs:null};
+const adminCache = {members:null,analysis:null,admins:null,managers:null,logs:null,usage:null};
 let memberFilter = "";
 const adminFlag = "taxchart-admin-login";
 let saveTimer = null;
@@ -452,8 +452,8 @@ function taxAmount(base){
   }
   return Math.floor(tax/100);
 }
-const labels={overview:"연간 현황",entry:"월별 입력",tax:"소득세 예측",members:"회원 목록",analysis:"소득률 분석",admins:"관리자 관리",logs:"관리 기록"};
-const adminTabs=["members","analysis","admins","logs"];
+const labels={overview:"연간 현황",entry:"월별 입력",tax:"소득세 예측",members:"회원 목록",usage:"사용 현황",analysis:"소득률 분석",admins:"관리자 관리",logs:"관리 기록"};
+const adminTabs=["members","usage","analysis","admins","logs"];
 // 귀속연도: 2026년부터 10년 (해가 지나 2035년을 넘기면 올해까지 늘어남)
 const firstYear=2026;
 const lastYear=Math.max(firstYear+9,currentYear);
@@ -705,7 +705,7 @@ function render(){
     else button.removeAttribute("aria-current");
   });
   document.body.classList.toggle("show-year",tab==="analysis");
-  view.innerHTML=({overview,entry,tax:taxPage,members:membersPage,analysis:analysisPage,admins:adminsPage,logs:logsPage})[tab]();
+  view.innerHTML=({overview,entry,tax:taxPage,members:membersPage,usage:usagePage,analysis:analysisPage,admins:adminsPage,logs:logsPage})[tab]();
   if(viewingMember && !adminTabs.includes(tab)){
     view.insertAdjacentHTML("afterbegin",`<div class="member-banner ${viewingMember.readOnly?"":"editing"}"><div><strong>${safe(viewingMember.email)}</strong> 회원의 가계부 · ${viewingMember.readOnly?"보기 전용":viewingMember.depOnly?"담당자 편집 (1월 화면의 <b>감가상각 리셋</b>만 바꿀 수 있고, 바로 저장됩니다)":"편집 중 (바꾼 내용이 회원 가계부에 바로 저장됩니다)"}</div><button class="soft" data-exit-member>목록으로</button></div>`);
     if(viewingMember.readOnly) lockView();
@@ -815,7 +815,7 @@ function memberRows(){
     <td>${openedCell(m)}</td>
     <td class="managercell">${managerCell(m)}</td>
     <td><span class="statusbadge ${st}">${statusName[st]}</span>${st==="rejected"&&m.reject_reason?`<br><span class="muted small">${safe(m.reject_reason)}</span>`:""}${m.submitted_at?`<br><span class="muted small">제출 ${when(m.submitted_at)}</span>`:""}</td>
-    <td><span class="muted small">가입 ${when(m.joined_at)}<br>로그인 ${when(m.last_sign_in_at)}</span></td>
+    <td><span class="muted small">가입 ${when(m.joined_at)}<br>로그인 ${when(m.last_sign_in_at)}<br>최근 입력 ${m.last_input_on?String(m.last_input_on).replace(/-/g,"."):"—"}</span></td>
     <td class="actions"><div class="actionbtns">${review}<button class="soft" data-view-member="${m.user_id}" data-email="${safe(memberLabel(m))}">보기</button>${!master&&m.manager_email===myEmail()&&m.clinic_name?`<button class="soft" data-edit-dep="${m.user_id}" data-email="${safe(memberLabel(m))}" title="담당 회원의 감가상각 리셋을 입력합니다">편집</button>`:""}${master?`<button class="soft" data-edit-member="${m.user_id}" data-email="${safe(memberLabel(m))}">편집</button>${m.admin_role?"":`<button class="soft delete-row" data-delete-member="${m.user_id}" data-email="${safe(m.clinic_name||m.email)}" data-label="${safe(memberLabel(m))}">탈퇴</button>`}`:""}</div></td>
   </tr>`;}).join("");
 }
@@ -824,6 +824,39 @@ function updatePendingBadge(){
   const button=document.querySelector('#adminNav [data-tab="members"]');
   button.querySelector(".navcount")?.remove();
   if(count) button.insertAdjacentHTML("beforeend",`<span class="navcount">${count}</span>`);
+}
+// ---------- 사용 현황 (관리자) ----------
+const usageState={days:"30"};
+let usageLoading=false;
+async function loadUsage(){
+  if(usageLoading) return;
+  usageLoading=true;
+  try {
+    const [daily,summary]=await Promise.all([adminCall("admin_usage_daily",{days:Number(usageState.days)}),adminCall("admin_usage_summary")]);
+    adminCache.usage={daily:daily||[],summary:(summary||[])[0]||{}};
+  } catch(error){ adminCache.usage={daily:[],summary:{},error:error.message}; }
+  usageLoading=false;
+  if(tab==="usage" && !viewingMember) render();
+}
+function usagePage(){
+  if(!adminCache.usage){ loadUsage(); return heading("사용 현황","불러오는 중입니다…"); }
+  const {daily,summary:sm,error}=adminCache.usage;
+  const approved=sm.approved||0;
+  const share=n=>approved?` <small>(${Math.round(100*(n||0)/approved)}%)</small>`:"";
+  const card=(label,n,sub)=>`<div class="metric"><span>${label}</span><strong>${n||0}명${share(n)}</strong>${sub?`<small class="muted">${sub}</small>`:""}</div>`;
+  const maxLogins=Math.max(1,...daily.map(d=>d.login_users)), maxInputs=Math.max(1,...daily.map(d=>d.input_users));
+  const bar=(v,max,cls)=>`<span class="usagebar ${cls}"><b style="width:${100*v/max}%"></b><em>${v}</em></span>`;
+  const dayName=d=>`${String(d).slice(5).replace("-",".")} (${"일월화수목금토"[new Date(d+"T12:00:00Z").getUTCDay()]})`;
+  const totals=daily.reduce((t,d)=>({logins:t.logins+d.logins,saves:t.saves+d.saves}),{logins:0,saves:0});
+  return heading("사용 현황",`승인 회원 ${approved}명 기준 · 관리자 계정은 빼고 셉니다 · 한국 시간 기준`,'<button class="soft" data-refresh="usage">새로고침</button>')+
+    (error?`<p class="rejectbox">사용 현황을 불러오지 못했습니다. Supabase에서 install.sql을 다시 실행했는지 확인해 주세요. (${safe(error)})</p>`:"")+
+    `<div class="metrics usagemetrics">${card("최근 7일 입력한 회원",sm.input7)}${card("최근 30일 입력한 회원",sm.input30)}${card("최근 90일 입력한 회원",sm.input90)}${card("최근 7일 로그인한 회원",sm.login7,`30일: ${sm.login30||0}명`)}</div>
+    <section class="panel"><div class="panelhead"><div><h2>날짜별 사용</h2><p class="hint">기간 합계: 로그인 ${totals.logins}회 · 저장 ${totals.saves}회</p></div>
+      <label class="managerfilter">기간<select data-usage-days>${[["7","최근 7일"],["30","최근 30일"],["90","최근 90일"]].map(([v,t])=>`<option value="${v}" ${usageState.days===v?"selected":""}>${t}</option>`).join("")}</select></label></div>
+    <div class="scroll"><table class="admintable usagetable"><thead><tr><th>날짜</th><th>로그인한 회원</th><th class="num">로그인 횟수</th><th>입력한 회원</th><th class="num">저장 횟수</th></tr></thead><tbody>
+    ${daily.map(d=>`<tr class="${new Date(d.day+"T12:00:00Z").getUTCDay()%6===0?"weekend":""}"><td>${dayName(d.day)}</td><td>${bar(d.login_users,maxLogins,"login")}</td><td class="num">${d.logins}</td><td>${bar(d.input_users,maxInputs,"input")}</td><td class="num">${d.saves}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="hint">로그인은 로그인 버튼이나 메일 링크로 들어온 횟수입니다. 이미 로그인된 채로 다시 연 것은 세지 않습니다. 저장 횟수는 회원 본인이 가계부를 고쳐 자동 저장된 횟수로, 몇 칸을 연달아 입력하면 여러 번으로 셀 수 있습니다. 관리자가 편집한 것은 넣지 않습니다.${sm.tracking_since?` 기록은 ${String(sm.tracking_since).replace(/-/g,".")}부터 쌓였습니다.`:" 아직 쌓인 기록이 없습니다."}</p></section>`;
 }
 function membersPage(){
   if(!adminCache.members){ loadAdmin("members"); return heading("회원 목록","회원 목록을 불러오는 중입니다…"); }
@@ -882,7 +915,7 @@ function logsPage(){
     </tbody></table></div><p class="hint">개인정보 보호를 위해 관리 기록은 지울 수 없게 되어 있습니다.</p></section>`;
 }
 // ---------- 소득률 분석 (관리자·마스터) ----------
-const analysisState={basis:"entered",min:"",max:"",sort:"rate",q:"",approvedOnly:true};
+const analysisState={basis:"entered",min:"",max:"",sort:"rate",q:"",approvedOnly:true,tenure:"all",group:"band",minMonths:"1"};
 const analysisMemo={key:null,rows:[]};
 // 회원 가계부 화면과 같은 계산식(yearLedger)으로 연간 합계를 낸다.
 function summarizeMember(raw,y,basis){
@@ -900,6 +933,30 @@ function summarizeMember(raw,y,basis){
   } catch { return null; }
   finally { data=saved; }
 }
+// ---------- 연차 구분 (귀속연도 기준: 개업한 해가 1년차) ----------
+const tenureBands=[[1,1,"1년차"],[2,2,"2년차"],[3,3,"3년차"],[4,5,"4~5년차"],[6,10,"6~10년차"],[11,999,"11년차 이상"]];
+function tenureOf(m,y){
+  const opened=Number(String(m.opened_on||"").slice(0,4));
+  if(!opened) return null;
+  return y-opened+1;
+}
+function tenureKey(m,y,group){
+  const t=tenureOf(m,y);
+  if(t===null) return "none";
+  if(t<1) return "future";
+  if(group==="year") return String(Math.min(t,30));
+  return String(tenureBands.find(([a,b])=>t>=a&&t<=b)[0]);
+}
+function tenureLabel(key,group){
+  if(key==="none") return "개업일 미입력";
+  if(key==="future") return "그해 이후 개업";
+  if(group==="year") return key==="30"?"30년차 이상":`${key}년차`;
+  return tenureBands.find(([a])=>String(a)===key)?.[2]||key;
+}
+function tenureOptions(group){
+  const keys=group==="year"?Array.from({length:30},(_,i)=>String(i+1)):tenureBands.map(([a])=>String(a));
+  return [...keys,"none"];
+}
 function analysisRowsData(){
   const memoKey=`${year}|${analysisState.basis}|${adminCache.analysis?.length}`;
   if(analysisMemo.key!==memoKey){
@@ -911,6 +968,7 @@ function analysisRowsData(){
   const q=analysisState.q.trim().toLowerCase();
   const list=analysisMemo.rows.filter(m=>{
     if(analysisState.approvedOnly && m.status!=="approved") return false;
+    if(analysisState.tenure!=="all" && tenureKey(m,year,analysisState.group)!==analysisState.tenure) return false;
     if(!memberMatches(m,q)) return false;
     const r=m.summary.rate;
     if(min!==null && (r===null || r<min)) return false;
@@ -937,26 +995,75 @@ function analysisRows(list){
     <td class="num"><span class="ratecell"><b style="width:${t.rate===null?0:Math.max(0,Math.min(100,t.rate))}%"></b><em>${pct(t.rate)}</em></span></td>
     <td><button class="soft" data-view-member="${m.user_id}" data-email="${safe(memberLabel(m))}">보기</button></td></tr>`;}).join("");
 }
+// ---------- 매출·소득률 통계 (마스터) ----------
+function quantile(sorted,q){
+  if(!sorted.length) return null;
+  const pos=(sorted.length-1)*q, lo=Math.floor(pos), hi=Math.ceil(pos);
+  return sorted[lo]+(sorted[hi]-sorted[lo])*(pos-lo);
+}
+function statsOf(rows){
+  const sales=rows.map(m=>m.summary.sales).sort((a,b)=>a-b);
+  const monthly=rows.map(m=>m.summary.sales/(analysisState.basis==="projection"?12:Math.max(1,m.summary.months))).sort((a,b)=>a-b);
+  const rates=rows.map(m=>m.summary.rate).filter(r=>r!==null).sort((a,b)=>a-b);
+  const sum=a=>a.reduce((t,v)=>t+v,0);
+  const totalSales=sum(rows.map(m=>m.summary.sales)), totalIncome=sum(rows.map(m=>m.summary.income));
+  return {n:rows.length,
+    salesAvg:rows.length?totalSales/rows.length:null, salesMed:quantile(sales,.5),
+    monthlyMed:quantile(monthly,.5),
+    rateAvg:rates.length?sum(rates)/rates.length:null, rateMed:quantile(rates,.5),
+    rateQ1:quantile(rates,.25), rateQ3:quantile(rates,.75),
+    rateWeighted:totalSales>0?100*totalIncome/totalSales:null};
+}
+function statsBase(){
+  const minMonths=Number(analysisState.minMonths)||1;
+  return analysisMemo.rows.filter(m=>(!analysisState.approvedOnly||m.status==="approved") && m.summary.sales>0 && m.summary.months>=minMonths);
+}
+function statsRow(label,st,key){
+  const active=key!=null && analysisState.tenure===key;
+  const wonM=v=>v===null?"—":money(Math.round(v));
+  return `<tr class="${active?"statactive":""}${key==null?" stattotal":""}"><td>${key!=null?`<button class="linkbtn statpick" data-stat-tenure="${key}">${label}</button>`:`<b>${label}</b>`}</td>
+    <td class="num">${st.n}명</td><td class="num">${wonM(st.salesAvg)}</td><td class="num">${wonM(st.salesMed)}</td><td class="num">${wonM(st.monthlyMed)}</td>
+    <td class="num">${pct(st.rateAvg)}</td><td class="num"><b>${pct(st.rateMed)}</b></td><td class="num">${st.rateQ1===null?"—":`${pct(st.rateQ1)} ~ ${pct(st.rateQ3)}`}</td><td class="num">${pct(st.rateWeighted)}</td></tr>`;
+}
+function statsTable(){
+  const base=statsBase();
+  const group=analysisState.group;
+  const byKey={};
+  base.forEach(m=>{ const k=tenureKey(m,year,group); if(k!=="future") (byKey[k] ||= []).push(m); });
+  const keys=tenureOptions(group).filter(k=>byKey[k]?.length || (group==="band"&&k!=="none"));
+  const rows=keys.map(k=>statsRow(tenureLabel(k,group),statsOf(byKey[k]||[]),k)).join("");
+  return `<div class="scroll"><table class="admintable stattable"><thead><tr><th>연차</th><th class="num">회원 수</th><th class="num">매출 평균</th><th class="num">매출 중앙값</th><th class="num">월평균 매출 (중앙값)</th><th class="num">소득률 평균</th><th class="num">소득률 중앙값</th><th class="num">소득률 중간 50%</th><th class="num">전체 합산 소득률</th></tr></thead>
+    <tbody>${statsRow("전체",statsOf(base.filter(m=>tenureKey(m,year,group)!=="future")),null)}${rows}</tbody></table></div>`;
+}
 function refreshAnalysis(){
   const list=analysisRowsData();
   document.querySelector("#analysisRows").innerHTML=analysisRows(list);
   document.querySelector("#analysisSummary").innerHTML=analysisSummary(list);
+  const stats=document.querySelector("#statsArea");
+  if(stats) stats.innerHTML=statsTable();
 }
 function analysisPage(){
   if(!adminCache.analysis){ loadAdmin("analysis"); return heading(year+"년 소득률 분석","회원 가계부를 불러와 계산하는 중입니다…"); }
   const list=analysisRowsData();
   const sel=(id,opts)=>`<select data-analysis="${id}">${opts.map(([v,t])=>`<option value="${v}" ${analysisState[id]===v?"selected":""}>${t}</option>`).join("")}</select>`;
   return heading(year+"년 소득률 분석","회원들의 연간 매출·비용·소득률을 비교합니다. 연도는 오른쪽 위 귀속연도에서 바꿀 수 있습니다.",'<button class="soft" data-refresh="analysis">새로고침</button>')+
-    `<section class="panel"><div class="analysisfilters">
+    `${adminRole==="master"?`<section class="panel"><div class="panelhead"><div><h2>${year}년 매출·소득률 통계</h2><p class="hint">연차별로 매출과 소득률의 평균·중앙값을 비교합니다. 연차 이름을 누르면 아래 목록이 그 연차 회원으로 걸러집니다.</p></div></div>
+      <div class="analysisfilters"><label>연차 구분${sel("group",[["band","묶어서 (1·2·3·4~5·6~10·11년차 이상)"],["year","1년 단위"]])}</label>
+      <label>통계에 넣을 회원${sel("minMonths",[["1","매출을 1개월 이상 입력"],["3","3개월 이상 입력"],["6","6개월 이상 입력"],["12","12개월 모두 입력"]])}</label></div>
+      <div id="statsArea">${statsTable()}</div>
+      <p class="hint">매출이 있는 회원만 넣습니다. 중앙값은 한가운데 회원의 값이라 큰 병원 한두 곳에 덜 흔들립니다. 중간 50%는 하위 25%~상위 25% 사이 범위, 전체 합산 소득률은 모든 회원의 소득 합계 ÷ 매출 합계입니다. ${analysisState.basis==="projection"?"연말 예상 기준이라 매출은 1년치 추정값입니다.":"입력한 금액 기준이라 입력한 달 수가 다르면 연 매출 비교가 어렵습니다. 월평균 매출을 함께 보세요."} 아래 목록의 계산 기준·승인된 회원만 설정을 따릅니다.</p></section>`:""}
+    <section class="panel"><div class="analysisfilters">
       <label>계산 기준${sel("basis",[["entered","입력한 금액 (현재까지)"],["projection","연말 예상 (미입력 월 평균)"]])}</label>
       <label>소득률<span class="rangeinputs"><input data-analysis="min" inputmode="decimal" placeholder="예: 40" value="${safe(analysisState.min)}"><span>% 이상</span><input data-analysis="max" inputmode="decimal" placeholder="" value="${safe(analysisState.max)}"><span>% 이하</span></span></label>
       <label>정렬${sel("sort",[["rate","소득률 높은 순"],["rateAsc","소득률 낮은 순"],["sales","매출 많은 순"],["income","소득 많은 순"]])}</label>
       <label>검색<input type="search" data-analysis="q" placeholder="상호, 원장 이름" value="${safe(analysisState.q)}"></label>
+      <label>연차${sel("tenure",[["all","전체"],...tenureOptions(analysisState.group).map(k=>[k,tenureLabel(k,analysisState.group)])])}</label>
       <label class="checkline"><input type="checkbox" data-analysis="approvedOnly" ${analysisState.approvedOnly?"checked":""}>승인된 회원만</label>
     </div>
     <p class="analysissummary" id="analysisSummary">${analysisSummary(list)}</p>
     <div class="scroll"><table class="admintable"><thead><tr><th>상호 · 원장</th><th class="num">입력 월</th><th class="num">매출</th><th class="num">비용</th><th class="num">소득</th><th class="num">소득률</th><th>가계부</th></tr></thead><tbody id="analysisRows">${analysisRows(list)}</tbody></table></div>
-    <p class="hint">회원 가계부 화면과 같은 계산식(정기결제·인건비·사대보험·감가상각·원장 보험료 추정 포함)으로 계산합니다. 소득률 = 소득 ÷ 매출. 매출이 없는 회원은 소득률 조건을 넣으면 목록에서 빠집니다. 이 화면을 열면 관리 기록에 남습니다.</p></section>`;
+    <p class="hint">회원 가계부 화면과 같은 계산식(정기결제·인건비·사대보험·감가상각·원장 보험료 추정 포함)으로 계산합니다. 소득률 = 소득 ÷ 매출. 매출이 없는 회원은 소득률 조건을 넣으면 목록에서 빠집니다. 연차는 ${year}년 기준이며 개업한 해가 1년차입니다. 이 화면을 열면 관리 기록에 남습니다.</p></section>
+`;
 }
 async function openMember(id,email,readOnly,depOnly=false){
   setStatus("회원 가계부를 여는 중…");
@@ -1078,6 +1185,7 @@ document.addEventListener("click",event=>{
   if(button.dataset.review) reviewMember(button.dataset.target,button.dataset.review);
   if(button.dataset.setOpened) setOpened(button.dataset.setOpened);
   if(button.dataset.memberFilter){ memberStatusFilter=button.dataset.memberFilter; render(); }
+  if(button.dataset.statTenure!=null){ analysisState.tenure=analysisState.tenure===button.dataset.statTenure?"all":button.dataset.statTenure; render(); }
   if(button.dataset.addEntry) addEntrySlot(button.dataset.addEntry);
   if(button.dataset.costDetail) showCostDetails(+button.dataset.costDetail);
   if(button.hasAttribute("data-copy-payroll")) copyPreviousPayroll();
@@ -1258,10 +1366,13 @@ view.addEventListener("submit",event=>{
 view.addEventListener("change",event=>{
   const input=event.target;
   if(input.dataset.assign){ assignManager(input.dataset.assign,input.value); return; }
+  if(input.hasAttribute("data-usage-days")){ usageState.days=input.value; adminCache.usage=null; render(); return; }
   if(input.hasAttribute("data-manager-filter")){ managerFilter=input.value; document.querySelector("#memberRows").innerHTML=memberRows(); return; }
   if(input.dataset.analysis && (input.tagName==="SELECT" || input.type==="checkbox")){
     analysisState[input.dataset.analysis]=input.type==="checkbox"?input.checked:input.value;
     if(input.dataset.analysis==="basis") analysisMemo.key=null;
+    if(input.dataset.analysis==="group"){ analysisState.tenure="all"; render(); return; }
+    if(input.dataset.analysis==="basis"){ render(); return; }
     refreshAnalysis();
     return;
   }
@@ -1770,7 +1881,7 @@ function leaveApp(){
   adminRole = null;
   adminName = "";
   viewingMember = null;
-  adminCache.members = adminCache.analysis = adminCache.admins = adminCache.managers = adminCache.logs = null;
+  adminCache.members = adminCache.analysis = adminCache.admins = adminCache.managers = adminCache.logs = adminCache.usage = null;
   analysisMemo.key = null;
   memberFilter = "";
   memberStatusFilter = "all";

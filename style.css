@@ -55,3 +55,6 @@
 .resendbtn{width:100%;margin-top:8px}
 .metric.feature{background:#e9effb;border-color:#d3def5;color:#1c2f96}.metric.feature span{color:#3a4f9e}
 .payroll-breakdown>div:last-child{background:#d5e1f7;color:#1c2f96;box-shadow:inset 0 0 0 1px #bccdf0}.payroll-breakdown>div:last-child dt{color:#3a4f9e}
+.usagemetrics .metric strong small{font-size:.55em;color:var(--muted);font-weight:600}.usagemetrics .metric>small{display:block;margin-top:6px;font-size:12.5px}
+.usagebar{display:flex;align-items:center;gap:8px;min-width:160px}.usagebar b{display:block;height:10px;border-radius:5px;background:#8fb4e3;min-width:2px}.usagebar.input b{background:#1c2f96}.usagebar em{font-style:normal;font-variant-numeric:tabular-nums;font-size:13px}.usagetable tr.weekend td:first-child{color:#a03932}
+.stattable td,.stattable th{white-space:nowrap}.stattable .num{text-align:right}.stattable tr.stattotal td{background:#f4f6fb}.stattable tr.statactive td{background:#e9effb}.statpick{padding:0;font-weight:650}
