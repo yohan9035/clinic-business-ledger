@@ -1253,3 +1253,14 @@ end;
 $$;
 revoke execute on function public.admin_reset_mfa(text) from public, anon;
 grant execute on function public.admin_reset_mfa(text) to authenticated;
+
+-- ========== 보안 점검 후 권한 정리 (2026-12-17) ==========
+-- 가계부 표: 외부인(anon)은 아무 권한 없음, 회원은 읽기·만들기·수정만 (지우기·비우기 권한 없음)
+revoke all on table public.ledgers from anon, authenticated;
+grant select, insert, update on table public.ledgers to authenticated;
+-- 사업장 정보 표: 회원은 읽기만 (제출·수정은 submit_profile 함수로만)
+revoke all on table public.profiles from anon, authenticated;
+grant select on table public.profiles to authenticated;
+-- 내부용 함수는 외부인이 부르지 못하게
+revoke execute on function public.html_text(text) from public, anon;
+revoke execute on function public.mfa_ok() from public, anon;

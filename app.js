@@ -1,4 +1,10 @@
 "use strict";
+// 다른 사이트가 택스차트를 몰래 틀(iframe) 안에 넣어 클릭을 유도하지 못하게 막음 (클릭재킹 방지)
+if(window.top !== window.self){
+  document.documentElement.style.display = "none";
+  try { window.top.location.replace(window.location.href); } catch {}
+  throw new Error("framed");
+}
 const date = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Seoul",year:"numeric",month:"numeric"}).formatToParts();
 const currentYear = +date.find(part => part.type === "year").value;
 const currentMonth = +date.find(part => part.type === "month").value;
@@ -1865,9 +1871,10 @@ authForm.addEventListener("submit",async event=>{
       if(error) throw error;
       if(result.user && Array.isArray(result.user.identities) && result.user.identities.length === 0){
         // 이미 인증까지 끝난 이메일: Supabase는 메일을 보내지 않는다
+        // 가입 여부를 남이 알아낼 수 없도록, 새 가입과 같은 문구를 보여 줌
         setAuthMode("login");
         authEmail.value = email;
-        showAuthMessage("이미 가입된 이메일입니다. 확인 메일은 다시 보내지 않으니 바로 로그인해 주세요. 비밀번호가 기억나지 않으면 아래 '비밀번호를 잊으셨나요?'를 눌러 주세요.");
+        showAuthMessage("확인 메일을 보냈습니다. 메일의 링크를 누른 뒤 로그인해 주세요. 이미 가입하셨다면 메일이 가지 않으니 바로 로그인하거나 '비밀번호를 잊으셨나요?'를 이용해 주세요.", true);
       } else if(!result.session){
         setAuthMode("login");
         authEmail.value = email;
