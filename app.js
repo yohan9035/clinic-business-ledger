@@ -235,10 +235,51 @@ function ownerInsurance(annualIncome,displayMonth){
     care:Math.floor(health*insuranceRates.care/insuranceRates.health)
   };
 }
+// ---------- 개업일 · 사업준비비용 ----------
+// 개업일은 사업자등록증의 개업연월일. 개업 예정일(미래 날짜)도 입력할 수 있음.
+let openedOverride; // 관리자 소득률 분석에서 회원별 개업일을 잠시 끼워 넣을 때 사용
+function ledgerOpened(){
+  if(openedOverride!==undefined) return openedOverride;
+  if(viewingMember) return viewingMember.opened||null;
+  return myProfile?.opened_on||null;
+}
+function openingPoint(){
+  const found=/^(\d{4})-(\d{2})/.exec(String(ledgerOpened()||""));
+  return found?{y:+found[1],m:+found[2]}:null;
+}
+// 개업한 달보다 앞선 달 = 개업 준비기간
+const beforeOpening=(y,m)=>{ const o=openingPoint(); return Boolean(o) && stamp(y,m)<stamp(o.y,o.m); };
+// 개업 전 연도(들)에 쓴 비용을 개업연도로 넘길 금액
+function prepCarry(y){
+  const o=openingPoint();
+  if(!o || o.y!==y) return {total:0,years:[]};
+  const list=[];
+  for(let py=Math.min(firstYear,y);py<y;py++){
+    const amount=months.reduce((sum,m)=>sum+baseSummary(py,m).cost,0);
+    if(amount>0) list.push({year:py,amount});
+  }
+  return {total:list.reduce((sum,item)=>sum+item.amount,0),years:list};
+}
+// 이 해에서 개업 전 달의 수 (0~12)
+function preOpeningMonths(y){
+  const o=openingPoint();
+  if(!o || y>o.y) return 0;
+  return y<o.y?12:o.m-1;
+}
 function yearLedger(y){
   const settings=taxRoot()[y] ?? {};
-  const recorded=months.map(m=>baseSummary(y,m));
-  const projection=forecast(recorded,settings,y);
+  const recorded=months.map(m=>({...baseSummary(y,m),preOpening:beforeOpening(y,m)}));
+  const o=openingPoint();
+  const carry=settings.prepCarry==="off"?{total:0,years:[]}:prepCarry(y);
+  if(carry.total){
+    const i=o.m-1, row=recorded[i];
+    const items=carry.years.map(c=>({type:"사업준비비용",name:`${c.year}년 개업 전 지출 (개업연도 비용으로 합산)`,amount:c.amount}));
+    recorded[i]={...row,cost:row.cost+carry.total,income:row.income-carry.total,recurringTotal:row.recurringTotal+carry.total,costItems:[...row.costItems,...items]};
+  }
+  const preYear=Boolean(o) && y<o.y;
+  let projection=forecast(recorded,settings,y,preOpeningMonths(y));
+  // 개업 전 연도: 비용은 개업연도로 넘어가므로 이 해의 사업소득 계산에서는 빼 둠
+  if(preYear) projection={...projection,cost:0,income:projection.sales};
   // Use income before the estimated owner premium so the premium does not affect its own calculation.
   const businessIncome=projection.income;
   // 공동명의: 사업소득을 손익분배비율로 나눠 원장님마다 보험료를 추정
@@ -259,7 +300,7 @@ function yearLedger(y){
     const cost=row.cost+ownerItems.reduce((sum,item)=>sum+item.amount,0);
     return {...row,cost,income:row.sales-cost,costItems:[...row.costItems,...ownerItems]};
   });
-  return {annualIncome,businessIncome,myShare,owner,ownerCosts,ownerPension,rows,
+  return {annualIncome,businessIncome,myShare,owner,ownerCosts,ownerPension,rows,carry,preYear,opening:o,
     projection:{...projection,cost:projection.cost+ownerCosts,income:projection.income-ownerCosts}};
 }
 function ownerBreakdown(ledger){
@@ -534,8 +575,8 @@ function overview(){
   const {rows}=yearLedger(year);
   const total=annual(rows);
   return heading(year+"년 연간 현황","월별 매출과 비용으로 병·의원의 손익을 확인하세요.",'<button class="primary" data-tab="entry">월별 입력</button>')+
-    metrics(total)+chart(rows)+`<section class="panel"><div class="panelhead"><div><h2>월별 손익 내역</h2><p class="hint">입력 금액과 해당 월의 정기결제·직원 인건비·감가상각비를 합산합니다. 감가상각 자산을 산 달에는 카드·이체에 들어 있는 구입금액을 뺍니다.</p></div><button class="soft" data-tab="tax">소득세 예측</button></div>
-    <div class="scroll"><table><thead><tr><th scope="col">월</th><th scope="col">매출</th><th scope="col">비용</th><th scope="col">소득</th><th scope="col">소득률</th><th scope="col">비용 내역</th></tr></thead><tbody>${rows.map((row,i)=>`<tr><td><button class="linkbtn" data-month="${i+1}">${i+1}월</button></td>${summaryCells(row)}<td><button class="soft" data-cost-detail="${i+1}" aria-label="${i+1}월 비용 상세보기">상세보기</button></td></tr>`).join("")}</tbody><tfoot><tr><td>연간 합계</td>${summaryCells(total)}<td></td></tr></tfoot></table></div></section><dialog id="costDetails" class="cost-details" aria-labelledby="costDetailsTitle"></dialog>`;
+    prepNote()+metrics(total)+chart(rows)+`<section class="panel"><div class="panelhead"><div><h2>월별 손익 내역</h2><p class="hint">입력 금액과 해당 월의 정기결제·직원 인건비·감가상각비를 합산합니다. 감가상각 자산을 산 달에는 카드·이체에 들어 있는 구입금액을 뺍니다.</p></div><button class="soft" data-tab="tax">소득세 예측</button></div>
+    <div class="scroll"><table><thead><tr><th scope="col">월</th><th scope="col">매출</th><th scope="col">비용</th><th scope="col">소득</th><th scope="col">소득률</th><th scope="col">비용 내역</th></tr></thead><tbody>${rows.map((row,i)=>`<tr><td><button class="linkbtn" data-month="${i+1}">${i+1}월</button>${row.preOpening?'<span class="prepbadge">개업 전</span>':""}</td>${summaryCells(row)}<td><button class="soft" data-cost-detail="${i+1}" aria-label="${i+1}월 비용 상세보기">상세보기</button></td></tr>`).join("")}</tbody><tfoot><tr><td>연간 합계</td>${summaryCells(total)}<td></td></tr></tfoot></table></div></section><dialog id="costDetails" class="cost-details" aria-labelledby="costDetailsTitle"></dialog>`;
 }
 function costDetailContent(y,m,row){
   const body=row.costItems.length
@@ -636,8 +677,8 @@ function assetPanel(){
 }
 function entry(){
   const ledger=yearLedger(year);
-  return heading(year+"년 "+month+"월 입력","항목명과 금액을 원 단위로 입력하세요.")+jointNote()+
-    `<div class="monthlist" aria-label="입력할 월">${months.map(m=>`<button data-month="${m}" aria-pressed="${m===month}">${m}월</button>`).join("")}</div><div id="monthMetrics">${metrics(ledger.rows[month-1])}</div>
+  return heading(year+"년 "+month+"월 입력","항목명과 금액을 원 단위로 입력하세요.")+jointNote()+prepNote(month)+
+    `<div class="monthlist" aria-label="입력할 월">${months.map(m=>`<button data-month="${m}" aria-pressed="${m===month}" class="${beforeOpening(year,m)?"prep":""}" ${beforeOpening(year,m)?'title="개업 전 준비기간"':""}>${m}월</button>`).join("")}</div><div id="monthMetrics">${metrics(ledger.rows[month-1])}</div>
     <section class="entry-section" aria-labelledby="salesHeading">
       <h2 id="salesHeading">매출 영역</h2>
       ${entryPanel("sales")}
@@ -653,15 +694,15 @@ function entry(){
 function taxSettings(){
   return taxRoot()[year] || {};
 }
-function forecast(rows,settings,taxYear){
+function forecast(rows,settings,taxYear,openIdx=0){
   const latest=Math.min(12,taxYear===currentYear?currentMonth:taxYear<currentYear?12:0);
   const auto=rows.reduce((cut,row,i)=>row.hasManual && i<latest ? i+1 : cut,0);
   const cutoff=settings.cutoff==null?auto:+settings.cutoff;
   const actual=rows.slice(0,cutoff);
-  const baseline=actual.filter(row=>row.hasManual);
+  const baseline=actual.filter((row,i)=>row.hasManual && i>=openIdx);
   const optionalAverage=key=>baseline.length?baseline.reduce((sum,row)=>sum+key(row),0)/baseline.length:0;
   const estimate=rows.map((row,i)=>{
-    if(i<cutoff || row.hasManual || settings.mode==="entered") return row;
+    if(i<openIdx || i<cutoff || row.hasManual || settings.mode==="entered") return row;
     return {sales:Math.round(optionalAverage(r=>r.sales)),cost:Math.round(optionalAverage(r=>r.cost-r.recurringTotal))+row.recurringTotal};
   });
   return {cutoff,baseline:baseline.length,...annual(estimate)};
@@ -793,13 +834,48 @@ function jointNote(){
   if(!joint) return "";
   return `<p class="jointnote"><b>공동명의 장부</b> · 내 손익분배비율 ${Number(joint.myShare)}%${joint.partnerName?` · ${safe(joint.partnerName)} 원장님 ${Number(joint.otherShare)}%`:""}</p>`;
 }
+const dotDate=v=>String(v||"").replace(/-/g,".");
+// 개업 준비기간 안내 (월을 주면 그 달 기준, 안 주면 연도 기준)
+function prepNote(m){
+  const o=openingPoint();
+  if(!o) return "";
+  const opened=dotDate(ledgerOpened());
+  const keep="원장님 명의 카드·계좌로 결제하고 계약서·영수증 등 증빙을 꼭 보관하세요.";
+  if(m!==undefined){
+    if(!beforeOpening(year,m)) return "";
+    return year<o.y
+      ? `<p class="prepnote"><b>개업 전 준비기간</b> · 개업일 ${opened}. 이 달 비용은 사업준비비용으로 ${o.y}년(개업연도) 소득세 계산에 합산됩니다. ${keep}</p>`
+      : `<p class="prepnote"><b>개업 전 준비기간</b> · 개업일 ${opened}. 이 달 비용은 사업준비비용으로 ${o.y}년 비용에 그대로 반영되고, 연말 예측 평균에서는 빠집니다. ${keep}</p>`;
+  }
+  if(year<o.y) return `<p class="prepnote"><b>개업 전 연도</b> · 개업일 ${opened}. 이 해에 입력한 비용은 사업준비비용으로 ${o.y}년(개업연도) 소득세 계산에 합산됩니다.</p>`;
+  if(year===o.y){
+    const {carry}=yearLedger(year);
+    const pre=o.m-1;
+    if(!carry.total && !pre) return "";
+    return `<p class="prepnote"><b>개업연도</b> · 개업일 ${opened}.${pre?` 1~${pre}월은 개업 전 준비기간입니다.`:""}${carry.total?` 이전 연도 사업준비비용 ${money(carry.total)}을 ${o.m}월 비용에 합산했습니다.`:""}</p>`;
+  }
+  return "";
+}
+function preYearTaxPage(){
+  const o=openingPoint();
+  const cost=annual(yearLedger(year).rows).cost;
+  return heading(year+"년 소득세 예측","개업 전 연도입니다.")+jointNote()+
+    `<section class="panel"><h2>${year}년은 개업 전 준비기간입니다</h2>
+    <p class="hint">개업일(${dotDate(ledgerOpened())}) 이전에 쓴 비용 ${money(Math.max(0,cost))}은 사업준비비용으로 <b>${o.y}년</b> 소득세 예측에 합산됩니다.</p>
+    <p class="hint">귀속연도를 ${o.y}년으로 바꾸면 합산된 예상 세액을 볼 수 있습니다. ${o.y}년 소득세 예측 화면에서 합산 여부를 바꿀 수 있습니다.</p></section>`;
+}
 function taxPage(){
+  if(yearLedger(year).preYear) return preYearTaxPage();
   const s=taxSettings();
+  const o=openingPoint();
+  const carryField=o && o.y===year && prepCarry(year).total
+    ? `<label>이전 연도 사업준비비용 (${money(prepCarry(year).total)})<select data-tax="prepCarry"><option value="">개업연도 비용에 합산</option><option value="off" ${s.prepCarry==="off"?"selected":""}>합산하지 않음</option></select></label>`
+    : "";
   const input=(id,label)=>`<label>${label}<input inputmode="numeric" data-tax="${id}" placeholder="0원" value="${fmt(s[id]??"")}"></label>`;
-  return heading(year+"년 소득세 예측","예상 연간 손익과 공제액으로 개인사업자 세액을 추정합니다.")+jointNote()+
+  return heading(year+"년 소득세 예측","예상 연간 손익과 공제액으로 개인사업자 세액을 추정합니다.")+jointNote()+prepNote()+
     `<div class="taxgrid"><section class="panel"><div class="panelhead"><h2>예측 조건</h2></div><div class="taxfields">
     <label>예측 방식<select data-tax="mode"><option value="average">미입력 월에 평균 적용 (연말 소득률 예상)</option><option value="entered" ${s.mode==="entered"?"selected":""}>입력한 금액으로 계산 (현재 시점에서 계산)</option></select></label>
-    <label>실적 기준월<select data-tax="cutoff" ${s.mode==="entered"?"disabled":""}><option value="">최근 입력월 (자동)</option>${[0,...months].map(m=>`<option value="${m}" ${s.cutoff===String(m)?"selected":""}>${m?m+"월까지":"실적 없음"}</option>`).join("")}</select></label>
+    ${carryField}<label>실적 기준월<select data-tax="cutoff" ${s.mode==="entered"?"disabled":""}><option value="">최근 입력월 (자동)</option>${[0,...months].map(m=>`<option value="${m}" ${s.cutoff===String(m)?"selected":""}>${m?m+"월까지":"실적 없음"}</option>`).join("")}</select></label>
     <p class="hint">기준월 이후 금액을 입력한 달에는 입력값을 적용합니다. 비어 있는 달에는 입력한 실적 월의 평균 매출·변동비와 해당 월 정기결제·감가상각비를 적용합니다.</p>
     ${input("other","합산할 다른 종합소득금액")}<fieldset class="taxitems"><legend>노란우산공제</legend>
     ${year>=2017?input("umbrella","연간 부금 납입액")+'<p class="hint">장부의 예상 병·의원 사업소득으로 한도를 정합니다. 다른 사업소득 합산, 부동산임대업 또는 종전 가입 규정이 적용되면 직접 산정한 공제액을 아래 항목으로 입력하세요.</p>':'<p class="hint">2016년 귀속분은 적용 공제액을 아래 항목에 직접 입력하세요.</p>'}</fieldset>
@@ -856,7 +932,7 @@ function openedCell(m){
   const n=yearsOpen(m.opened_on);
   const fix=adminRole==="master"&&m.clinic_name?`<button class="linkbtn small" data-set-opened="${m.user_id}">${m.opened_on?"수정":"입력"}</button>`:"";
   if(!n) return `<span class="muted">개업일 미입력</span> ${fix}`;
-  return `<strong>${n<1?"개업 예정":n+"년차"}</strong><br><span class="muted small nowrap">${safe(String(m.opened_on).replace(/-/g,"."))} 개업</span> ${fix}`;
+  return `<strong>${n<1||String(m.opened_on)>todayIso()?"개업 예정":n+"년차"}</strong><br><span class="muted small nowrap">${safe(String(m.opened_on).replace(/-/g,"."))} 개업</span> ${fix}`;
 }
 let managerFilter="all";
 // 회원 표시 이름: 상호 · 원장 (정보 미제출이면 이메일)
@@ -892,7 +968,7 @@ async function assignManager(target,manager){
 async function setOpened(target){
   const m=(adminCache.members||[]).find(x=>x.user_id===target);
   if(!m) return;
-  const answer=prompt(`${m.clinic_name} ${m.owner_name} 원장\n사업자등록증의 개업연월일을 입력하세요. (예: 2026-03-02)\n비우고 확인을 누르면 개업일을 지웁니다.`,m.opened_on||"");
+  const answer=prompt(`${m.clinic_name} ${m.owner_name} 원장\n사업자등록증의 개업연월일을 입력하세요. (예: 2026-03-02)\n개업 예정일(오늘 이후 날짜)도 입력할 수 있습니다.\n비우고 확인을 누르면 개업일을 지웁니다.`,m.opened_on||"");
   if(answer===null) return;
   const value=answer.trim().replace(/[.\/]/g,"-");
   if(value && !/^\d{4}-\d{1,2}-\d{1,2}$/.test(value)){ alert("날짜를 2026-03-02 형식으로 입력해 주세요."); return; }
@@ -1148,8 +1224,9 @@ function logsPage(){
 const analysisState={basis:"entered",min:"",max:"",sort:"rate",q:"",approvedOnly:true,tenure:"all",group:"band",minMonths:"1"};
 const analysisMemo={key:null,rows:[]};
 // 회원 가계부 화면과 같은 계산식(yearLedger)으로 연간 합계를 낸다.
-function summarizeMember(raw,y,basis){
+function summarizeMember(raw,y,basis,opened=null){
   const saved=data, savedJoint=joint;
+  openedOverride=opened;
   try {
     const copy=normalize(structuredClone(raw ?? {}));
     migrateCarry(copy);
@@ -1162,7 +1239,7 @@ function summarizeMember(raw,y,basis){
       : annual(ledger.rows);
     return {...total,months:ledger.rows.filter(r=>r.hasManual).length,rate:total.sales>0?100*total.income/total.sales:null};
   } catch { return null; }
-  finally { data=saved; joint=savedJoint; }
+  finally { data=saved; joint=savedJoint; openedOverride=undefined; }
 }
 // ---------- 연차 구분 (귀속연도 기준: 개업한 해가 1년차) ----------
 const tenureBands=[[1,1,"1년차"],[2,2,"2년차"],[3,3,"3년차"],[4,5,"4~5년차"],[6,10,"6~10년차"],[11,999,"11년차 이상"]];
@@ -1191,7 +1268,7 @@ function tenureOptions(group){
 function analysisRowsData(){
   const memoKey=`${year}|${analysisState.basis}|${adminCache.analysis?.length}`;
   if(analysisMemo.key!==memoKey){
-    analysisMemo.rows=(adminCache.analysis||[]).map(m=>({...m,summary:summarizeMember(m.ledger,year,analysisState.basis)})).filter(m=>m.summary);
+    analysisMemo.rows=(adminCache.analysis||[]).map(m=>({...m,summary:summarizeMember(m.ledger,year,analysisState.basis,m.opened_on)})).filter(m=>m.summary);
     analysisMemo.key=memoKey;
   }
   const min=analysisState.min===""?null:Number(analysisState.min);
@@ -1303,7 +1380,8 @@ async function openMember(id,email,readOnly,depOnly=false){
     joint=isObject(ledger?._joint)?ledger._joint:null;
     data=normalize(ledger);
     migrateCarry(data);
-    viewingMember={id,email,readOnly,depOnly,back:adminTabs.includes(tab)?tab:"members"};
+    const info=[...(adminCache.members||[]),...(adminCache.analysis||[])].find(x=>x.user_id===id);
+    viewingMember={id,email,readOnly,depOnly,opened:info?.opened_on||null,back:adminTabs.includes(tab)?tab:"members"};
     tab="entry";
     month=depOnly?1:currentMonth;
     render();
@@ -1951,6 +2029,8 @@ async function changeAdminName(){
 const gateCard = document.querySelector("#gateCard");
 let gateProfile = null;
 const todayIso=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul"}).format(new Date());
+// 개업 예정일은 오늘부터 2년 뒤까지 입력 가능
+const maxOpened=()=>{ const t=todayIso(); return (+t.slice(0,4)+2)+t.slice(4); };
 function formatBizNo(value){
   const d=String(value||"").replace(/\D/g,"").slice(0,10);
   return d.length>5 ? `${d.slice(0,3)}-${d.slice(3,5)}-${d.slice(5)}` : d.length>3 ? `${d.slice(0,3)}-${d.slice(3)}` : d;
@@ -2002,7 +2082,7 @@ function showGate(account,profile,editing=false){
       <label>상호<input id="pfClinic" maxlength="100" autocomplete="organization" placeholder="예: 행복한의원" value="${safe(profile?.clinic_name||"")}"></label>
       <label>원장 이름<input id="pfOwner" maxlength="50" autocomplete="name" placeholder="예: 홍길동" value="${safe(profile?.owner_name||"")}"></label>
       <label>사업자등록번호<input id="pfBizNo" inputmode="numeric" maxlength="12" placeholder="000-00-00000" value="${safe(profile?.business_number||"")}"></label>
-      <label>개업일 <span class="labelhint">사업자등록증의 개업연월일</span><input id="pfOpened" type="date" min="1950-01-01" max="${todayIso()}" value="${safe(profile?.opened_on||"")}" aria-describedby="pfOpenedHelp"><small id="pfOpenedHelp" class="fieldhelp">하단의 사업자등록증 발급일이 아닙니다. 상단의 개업연월일을 입력해주세요.</small></label>
+      <label>개업일 <span class="labelhint">사업자등록증의 개업연월일</span><input id="pfOpened" type="date" min="1950-01-01" max="${maxOpened()}" value="${safe(profile?.opened_on||"")}" aria-describedby="pfOpenedHelp"><small id="pfOpenedHelp" class="fieldhelp">하단의 사업자등록증 발급일이 아닙니다. 상단의 개업연월일을 입력해주세요. 개업 전에 사업자등록을 했다면 개업 예정일을 입력하세요.</small></label>
       <label>전화번호<input id="pfPhone" type="tel" inputmode="tel" maxlength="13" autocomplete="tel" placeholder="010-0000-0000" value="${safe(profile?.phone||"")}"></label>
       <p id="gateMessage" class="auth-message" role="alert"></p>
       <button class="primary" type="submit">제출하기</button>
@@ -2036,7 +2116,7 @@ gateCard.addEventListener("submit",async event=>{
   if(!clinic) return gateMessage("상호를 입력해 주세요.");
   if(!owner) return gateMessage("원장 이름을 입력해 주세요.");
   if(!validBizNo(bizno)) return gateMessage("사업자등록번호를 다시 확인해 주세요. (숫자 10자리)");
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(opened) || opened>todayIso() || opened<"1950-01-01") return gateMessage("개업일을 입력해 주세요. (사업자등록증의 개업연월일)");
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(opened) || opened>maxOpened() || opened<"1950-01-01") return gateMessage("개업일을 입력해 주세요. (사업자등록증의 개업연월일)");
   if(!validPhone(tel)) return gateMessage("전화번호를 다시 확인해 주세요. (예: 010-1234-5678)");
   const button=event.target.querySelector('button[type="submit"]');
   button.disabled=true;

@@ -77,3 +77,5 @@
 .depreqbadge{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px;background:#fff4d6;color:#8a5a00;border:1px solid #f3d68a;border-radius:7px;padding:3px 8px;font-size:12px;font-weight:700;width:max-content;max-width:100%}.depreqbadge .linkbtn{font-size:12px;padding:0;color:#1c2f96}
 tr.depreqrow td{background:#fffcf2}.depreqcount{color:#8a5a00}
 .depreqbadge{width:auto;max-width:210px}.membertable td:nth-child(2){white-space:nowrap}
+
+.prepnote{background:#fff6e5;color:#7a4f00;border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:14px;line-height:1.55}.prepbadge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:#fff1d6;color:#8a5a00;font-size:12px;font-weight:600}.monthlist button.prep{border-color:#f0c97a;background:#fffaf0}.monthlist button.prep[aria-pressed=true]{background:#c58a12;border-color:#c58a12;color:#fff}

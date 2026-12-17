@@ -312,7 +312,7 @@ begin
   if tel_digits !~ '^0[0-9]{8,10}$' then
     raise exception '전화번호를 확인해 주세요';
   end if;
-  if opened is null or opened < date '1950-01-01' or opened > (now() at time zone 'Asia/Seoul')::date then
+  if opened is null or opened < date '1950-01-01' or opened > ((now() at time zone 'Asia/Seoul')::date + interval '2 years')::date then
     raise exception '개업일을 확인해 주세요';
   end if;
   if tel_digits like '02%' then
@@ -1026,7 +1026,7 @@ declare
   me text := public.admin_require('master');
   target_mail text;
 begin
-  if opened is not null and (opened < date '1950-01-01' or opened > (now() at time zone 'Asia/Seoul')::date) then
+  if opened is not null and (opened < date '1950-01-01' or opened > ((now() at time zone 'Asia/Seoul')::date + interval '2 years')::date) then
     raise exception '개업일을 확인해 주세요';
   end if;
   select u.email into target_mail from auth.users u where u.id = target;
