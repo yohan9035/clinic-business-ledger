@@ -42,6 +42,15 @@ $$;
 revoke execute on function public.is_current_session() from public, anon;
 grant execute on function public.is_current_session() to authenticated;
 
+-- 2단계 인증(구글 OTP) 확인용 (아래 맨 끝 '2단계 인증' 부분에서 다시 정의)
+create or replace function public.mfa_ok()
+returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2'
+      or not exists (select 1 from auth.mfa_factors f where f.user_id = auth.uid() and f.status = 'verified')
+$$;
+
 -- 로그인 직후 호출: 이 기기를 현재 기기로 등록
 -- 1-3. 사용 현황 기록 (하루 단위 집계: 로그인 횟수, 가계부 저장 횟수)
 create table if not exists public.usage_daily (
@@ -1146,3 +1155,101 @@ end;
 $$;
 revoke execute on function public.delete_my_account() from public, anon;
 grant execute on function public.delete_my_account() to authenticated;
+
+-- ========== 2단계 인증(구글 OTP) 서버 검사 ==========
+-- OTP를 등록한 계정은 OTP까지 통과한 로그인(aal2)이어야 장부·사업장 정보에 접근 가능
+create or replace function public.mfa_ok()
+returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2'
+      or not exists (select 1 from auth.mfa_factors f where f.user_id = auth.uid() and f.status = 'verified')
+$$;
+revoke execute on function public.mfa_ok() from public, anon;
+grant execute on function public.mfa_ok() to authenticated;
+
+-- 승인 여부 (가계부 보안 규칙에서 사용) + 2단계 인증 확인
+create or replace function public.is_approved()
+returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select public.mfa_ok() and exists (
+    select 1 from public.profiles p
+    where p.user_id = auth.uid() and p.status = 'approved'
+  )
+$$;
+
+-- 사업장 정보도 OTP 확인 후에만 읽기
+drop policy if exists "2단계 인증 확인" on public.profiles;
+create policy "2단계 인증 확인" on public.profiles
+  as restrictive for select to authenticated
+  using ((select public.mfa_ok()));
+
+-- 관리자: 2단계 인증(aal2) 필수
+create or replace function public.admin_require(need text)
+returns text
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  my_role text := public.admin_role();
+  my_email text;
+begin
+  if my_role is null or (need = 'master' and my_role <> 'master') then
+    raise exception '관리자 권한이 없습니다' using errcode = '42501';
+  end if;
+  if coalesce(auth.jwt() ->> 'aal', 'aal1') <> 'aal2' then
+    raise exception '관리자는 2단계 인증(구글 OTP)을 거쳐야 합니다' using errcode = '42501';
+  end if;
+  if not public.is_current_session() then
+    raise exception '다른 기기에서 로그인되어 이 기기의 권한이 끝났습니다' using errcode = '42501';
+  end if;
+  select lower(u.email) into my_email from auth.users u where u.id = auth.uid();
+  return my_email;
+end;
+$$;
+
+-- 회원 탈퇴도 OTP 확인 후에만
+create or replace function public.delete_my_account()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in';
+  end if;
+  if not public.mfa_ok() then
+    raise exception '2단계 인증을 먼저 해 주세요';
+  end if;
+  perform public.partners_split(auth.uid());
+  delete from auth.users where id = auth.uid();
+end;
+$$;
+revoke execute on function public.delete_my_account() from public, anon;
+grant execute on function public.delete_my_account() to authenticated;
+
+-- 마스터: 휴대폰 분실 등으로 OTP를 초기화 (관리 기록에 남김)
+create or replace function public.admin_reset_mfa(target_email text)
+returns integer
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  me text := public.admin_require('master');
+  target uuid;
+  removed integer;
+begin
+  select u.id into target from auth.users u where lower(u.email) = lower(trim(target_email));
+  if target is null then
+    raise exception '해당 이메일로 가입한 계정이 없습니다';
+  end if;
+  delete from auth.mfa_factors f where f.user_id = target;
+  get diagnostics removed = row_count;
+  if removed > 0 then
+    insert into public.admin_logs (admin_email, action, target_email) values (me, 'mfareset', lower(trim(target_email)));
+  end if;
+  return removed;
+end;
+$$;
+revoke execute on function public.admin_reset_mfa(text) from public, anon;
+grant execute on function public.admin_reset_mfa(text) to authenticated;

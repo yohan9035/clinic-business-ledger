@@ -2,5 +2,7 @@
 // 절대 service_role(secret) 키를 여기에 넣지 마세요.
 window.LEDGER_CONFIG = {
   supabaseUrl: "https://pockjtnipzwhkdlymcaz.supabase.co",
-  supabaseKey: "sb_publishable_w7R2dyZryn1XQxXDO_oo9Q_sg_xPy2U"
+  supabaseKey: "sb_publishable_w7R2dyZryn1XQxXDO_oo9Q_sg_xPy2U",
+  // 자동가입 방지(Cloudflare Turnstile) 사이트 키. 비워 두면 꺼짐. (공개돼도 되는 값)
+  turnstileSiteKey: ""
 };

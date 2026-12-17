@@ -1208,11 +1208,14 @@ function adminsPage(){
     <section class="panel"><h2>새 가입 알림 메일</h2>
     <p class="hint">새 회원이 사업장 정보를 제출해 <b>승인 대기</b>가 되면 마스터 계정 이메일로 알림 메일이 갑니다. Supabase Vault에 Resend 키(resend_api_key)를 넣어 두어야 보내집니다.</p>
     <button class="soft" type="button" data-test-notify>알림 메일 시험 보내기</button> <span class="hint" id="testNotifyMsg"></span></section>
+    <section class="panel"><h2>2단계 인증(OTP) 초기화</h2>
+    <p class="hint">휴대폰을 바꾸거나 OTP 앱을 지워 로그인하지 못하는 회원·관리자의 OTP를 지웁니다. 반드시 본인 확인(전화 등) 후에 진행하세요. 관리 기록에 남습니다.</p>
+    <form class="inviteform" id="otpResetForm"><input type="email" id="otpResetEmail" placeholder="초기화할 계정 이메일" required><button class="soft" type="submit">OTP 초기화</button></form></section>
     <section class="panel"><h2>관리자 명단</h2><div class="scroll"><table class="admintable"><thead><tr><th>이름</th><th>이메일</th><th>권한</th><th>가입 여부</th><th>초대한 사람</th><th>등록일</th><th>관리</th></tr></thead><tbody>
     ${adminCache.admins.map(a=>`<tr><td>${a.name?safe(a.name):'<span class="muted">미입력</span>'}</td><td class="emailcell">${safe(a.email)}</td><td><span class="rolebadge small">${roleName[a.role]||a.role}</span></td><td>${a.signed_up?"가입 완료":'<span class="muted">아직 가입 전</span>'}</td><td>${safe(a.invited_by||"—")}</td><td>${when(a.created_at)}</td><td>${a.role==="master"?"":`<button class="soft delete-row" data-remove-admin="${safe(a.email)}">해제</button>`}</td></tr>`).join("")}
     </tbody></table></div></section>`;
 }
-const actionName={depclear:"감가상각 요청 완료",link:"공동명의 연결",unlink:"공동명의 해제",share:"손익분배비율 변경",depreset:"감가상각 리셋 입력",assign:"담당 지정",unassign:"담당 해제",opened:"개업일 수정",summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
+const actionName={depclear:"감가상각 요청 완료",link:"공동명의 연결",unlink:"공동명의 해제",share:"손익분배비율 변경",depreset:"감가상각 리셋 입력",assign:"담당 지정",unassign:"담당 해제",opened:"개업일 수정",mfareset:"OTP 초기화",summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
 function logsPage(){
   if(!adminCache.logs){ loadAdmin("logs"); return heading("관리 기록","불러오는 중입니다…"); }
   return heading("관리 기록","관리자가 회원 정보를 열람·편집·삭제한 기록입니다. (최근 200건)",'<button class="soft" data-refresh="logs">새로고침</button>')+
@@ -1676,6 +1679,13 @@ view.addEventListener("input",event=>{
   }
 });
 view.addEventListener("submit",event=>{
+  if(event.target.id==="otpResetForm"){
+    event.preventDefault();
+    const email=view.querySelector("#otpResetEmail").value.trim();
+    if(!/^\S+@\S+\.\S+$/.test(email)){ alert("이메일 주소를 확인해 주세요."); return; }
+    resetOtp(email);
+    return;
+  }
   if(event.target.id!=="inviteForm") return;
   event.preventDefault();
   const email=view.querySelector("#inviteEmail").value.trim();
@@ -1761,7 +1771,7 @@ document.querySelector("#resendConfirm").addEventListener("click",async()=>{
   const b = document.querySelector("#resendConfirm");
   b.disabled = true;
   try {
-    const {error} = await db.auth.resend({type:"signup",email,options:{emailRedirectTo:pageAddress}});
+    const {error} = await db.auth.resend({type:"signup",email,options:{emailRedirectTo:pageAddress,captchaToken:await captchaToken("authCaptcha")}});
     if(error) throw error;
     showAuthMessage("확인 메일을 다시 보냈습니다. 몇 분 안에 오지 않으면 스팸함을 확인해 주세요. (다시 보내기는 1분에 한 번 가능합니다)", true);
   } catch(error){
@@ -1771,8 +1781,46 @@ document.querySelector("#resendConfirm").addEventListener("click",async()=>{
     setTimeout(()=>{ b.disabled = false; }, 60000);
   }
 });
+// ---------- 자동가입 방지 (Cloudflare Turnstile) ----------
+// config.js에 turnstileSiteKey를 넣으면 켜집니다. 비어 있으면 아무것도 하지 않습니다.
+const captchaKey = String(config.turnstileSiteKey || "").trim();
+let turnstileLoading = null;
+function loadTurnstile(){
+  if(window.turnstile) return Promise.resolve(window.turnstile);
+  return turnstileLoading ??= new Promise((resolve,reject)=>{
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.onload = ()=>resolve(window.turnstile);
+    script.onerror = ()=>{ turnstileLoading = null; reject(new Error("captcha load failed")); };
+    document.head.append(script);
+  });
+}
+const captchaWidgets = {};
+// 로그인·가입 등 요청 직전에 호출: 확인 토큰을 받아 돌려줌 (토큰은 한 번만 쓸 수 있음)
+async function captchaToken(boxId){
+  if(!captchaKey) return undefined;
+  const ts = await loadTurnstile();
+  const box = document.getElementById(boxId);
+  box.hidden = false;
+  const token = new Promise((resolve,reject)=>{
+    box._done = resolve;
+    box._fail = ()=>reject(new Error("captcha failed"));
+  });
+  if(captchaWidgets[boxId] === undefined){
+    captchaWidgets[boxId] = ts.render(box,{
+      sitekey: captchaKey, language: "ko", execution: "execute", appearance: "interaction-only",
+      callback: t=>box._done?.(t),
+      "error-callback": ()=>box._fail?.(),
+      "expired-callback": ()=>ts.reset(captchaWidgets[boxId])
+    });
+  } else ts.reset(captchaWidgets[boxId]);
+  ts.execute(captchaWidgets[boxId]);
+  return withTimeout(token, 120000);
+}
 function koreanError(error){
   const text = String(error?.message || error || "");
+  if(/captcha/i.test(text)) return "자동가입 방지 확인을 마치지 못했습니다. 잠시 후 다시 시도하거나 새로고침해 주세요.";
   if(/invalid login credentials/i.test(text)) return "이메일 또는 비밀번호가 맞지 않습니다.";
   if(/email not confirmed/i.test(text)) return "가입 확인 메일의 링크를 먼저 눌러 주세요. 메일을 못 받았다면 아래 버튼으로 다시 보낼 수 있습니다.";
   if(/already registered|already been registered|already exists/i.test(text)) return "이미 가입된 이메일입니다. 로그인해 주세요.";
@@ -1809,11 +1857,11 @@ authForm.addEventListener("submit",async event=>{
     if(authMode === "login" || authMode === "admin"){
       try { sessionStorage.setItem(adminFlag, authMode === "admin" ? "1" : ""); } catch {}
       claimPending = true;
-      const {error} = await db.auth.signInWithPassword({email,password});
+      const {error} = await db.auth.signInWithPassword({email,password,options:{captchaToken:await captchaToken("authCaptcha")}});
       if(error) throw error;
       showAuthMessage("");
     } else if(authMode === "signup"){
-      const {data:result,error} = await db.auth.signUp({email,password,options:{emailRedirectTo:pageAddress}});
+      const {data:result,error} = await db.auth.signUp({email,password,options:{emailRedirectTo:pageAddress,captchaToken:await captchaToken("authCaptcha")}});
       if(error) throw error;
       if(result.user && Array.isArray(result.user.identities) && result.user.identities.length === 0){
         // 이미 인증까지 끝난 이메일: Supabase는 메일을 보내지 않는다
@@ -1827,7 +1875,7 @@ authForm.addEventListener("submit",async event=>{
         showResend(true);
       }
     } else if(authMode === "reset"){
-      const {error} = await db.auth.resetPasswordForEmail(email,{redirectTo:pageAddress});
+      const {error} = await db.auth.resetPasswordForEmail(email,{redirectTo:pageAddress,captchaToken:await captchaToken("authCaptcha")});
       if(error) throw error;
       showAuthMessage("가입된 이메일이라면 재설정 링크가 발송됩니다. 메일함을 확인해 주세요.", true);
     } else if(authMode === "newpass"){
@@ -1960,6 +2008,9 @@ async function enterAdmin(account){
   adminRole = role;
   authPassword.value = "";
   showAuthMessage("");
+  let otpReady = true;
+  try { otpReady = await hasOtp(); } catch {}
+  if(!otpReady){ showOtpGate(account,"enroll"); return; }
   let me = null;
   try { me = (await adminCall("admin_me"))?.[0] || null; } catch { me = null; }
   if(user?.id !== account.id) return;
@@ -2108,6 +2159,7 @@ gateCard.addEventListener("input",event=>{
 gateCard.addEventListener("submit",async event=>{
   event.preventDefault();
   if(event.target.id==="adminNameForm") return saveAdminName(event);
+  if(event.target.id==="otpForm") return submitOtp(event);
   const clinic=gateCard.querySelector("#pfClinic").value.trim();
   const owner=gateCard.querySelector("#pfOwner").value.trim();
   const bizno=gateCard.querySelector("#pfBizNo").value.trim();
@@ -2147,9 +2199,181 @@ gateCard.addEventListener("click",async event=>{
     } catch(error){ gateMessage("확인하지 못했습니다. ("+error.message+")"); }
   }
 });
+// ---------- 2단계 인증 (구글 OTP · TOTP) ----------
+// 회원은 선택, 관리자는 필수. 서버(SQL)도 같은 규칙으로 막습니다.
+const otpHelp = "휴대폰을 바꿨거나 OTP 앱을 지웠다면 택스닥터 카카오채널로 문의해 주세요. 본인 확인 후 초기화해 드립니다.";
+let otpPending = null;   // 등록 중인 인증 수단 id
+// OTP 확인이 필요하면 확인 화면을 띄우고 false를 돌려줌
+async function otpCheck(account){
+  try {
+    const {data,error} = await db.auth.mfa.getAuthenticatorAssuranceLevel();
+    if(error || data.currentLevel === "aal2" || data.nextLevel !== "aal2") return true;
+  } catch { return true; }
+  showOtpGate(account,"verify");
+  return false;
+}
+async function hasOtp(){
+  const {data,error} = await db.auth.mfa.listFactors();
+  if(error) throw error;
+  return (data.totp || []).some(f=>f.status === "verified");
+}
+// 새 인증 수단 등록 시작: QR 코드와 수동 입력용 키를 돌려줌
+async function startOtpEnroll(){
+  const {data:list} = await db.auth.mfa.listFactors();
+  for(const f of (list?.all || []).filter(f=>f.factor_type === "totp" && f.status !== "verified")){
+    try { await db.auth.mfa.unenroll({factorId:f.id}); } catch {}
+  }
+  const {data,error} = await db.auth.mfa.enroll({factorType:"totp",friendlyName:"택스차트 "+new Date().toISOString().slice(0,16),issuer:"택스차트"});
+  if(error) throw error;
+  otpPending = data.id;
+  return data.totp;
+}
+async function verifyOtp(code,factorId){
+  if(!/^\d{6}$/.test(code)) throw new Error("6자리 숫자를 입력해 주세요.");
+  if(!factorId){
+    const {data,error} = await db.auth.mfa.listFactors();
+    if(error) throw error;
+    factorId = (data.totp || []).find(f=>f.status === "verified")?.id;
+    if(!factorId) throw new Error("등록된 OTP가 없습니다.");
+  }
+  const {error} = await db.auth.mfa.challengeAndVerify({factorId,code});
+  if(error) throw new Error(/invalid|expired/i.test(error.message) ? "코드가 맞지 않습니다. 앱에 지금 표시된 6자리를 입력해 주세요." : error.message);
+}
+function otpEnrollHtml(totp,formId){
+  return `<ol class="otpsteps">
+      <li>휴대폰에 <b>Google Authenticator</b>(구글 OTP) 앱을 설치하세요. <span class="muted small">(아이폰: App Store · 안드로이드: Play 스토어)</span></li>
+      <li>앱에서 <b>+</b> → <b>QR 코드 스캔</b>을 누르고 아래 QR 코드를 비추세요.</li>
+      <li>앱에 나온 <b>6자리 숫자</b>를 입력하세요.</li></ol>
+    <img class="otpqr" src="${safe(totp.qr_code)}" alt="구글 OTP 등록용 QR 코드" width="180" height="180">
+    <details class="otpsecret"><summary>QR 코드를 찍을 수 없나요?</summary><p class="hint">앱에서 <b>설정 키 입력</b>을 누르고 아래 키를 입력하세요.</p><code>${safe(totp.secret)}</code></details>
+    <form id="${formId}" class="gateform" novalidate><label>인증 코드 6자리<input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"></label><button class="primary" type="submit">등록하기</button></form>`;
+}
+async function showOtpGate(account,mode){
+  document.body.classList.remove("signed-out");
+  document.body.classList.add("gated");
+  authPassword.value = "";
+  showAuthMessage("");
+  const foot = `<div class="gatefoot"><span>${safe(account.email||"")}</span><span><button type="button" class="linkbtn" data-gate="logout">로그아웃</button></span></div>`;
+  if(mode === "verify"){
+    otpPending = null;
+    gateCard.innerHTML = `${gateBrand}<h1>2단계 인증</h1>
+      <p class="hint">휴대폰의 <b>구글 OTP</b>(Google Authenticator) 앱에 표시된 6자리 숫자를 입력해 주세요.</p>
+      <form id="otpForm" class="gateform" novalidate><label>인증 코드 6자리<input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"></label><button class="primary" type="submit">확인</button></form>
+      <p id="gateMessage" class="auth-message" role="alert"></p><p class="hint">${otpHelp}</p>${foot}`;
+    gateCard.querySelector("#otpCode").focus();
+    return;
+  }
+  gateCard.innerHTML = `${gateBrand}<h1>관리자 2단계 인증 등록</h1><p class="hint">관리자는 모든 회원의 장부를 볼 수 있어 구글 OTP 등록이 필수입니다. 한 번만 등록하면 됩니다.</p><p id="gateMessage" class="auth-message ok" role="alert">준비하는 중…</p>${foot}`;
+  try {
+    const totp = await startOtpEnroll();
+    gateCard.innerHTML = `${gateBrand}<h1>관리자 2단계 인증 등록</h1><p class="hint">관리자는 모든 회원의 장부를 볼 수 있어 구글 OTP 등록이 필수입니다. 한 번만 등록하면 됩니다.</p>
+      ${otpEnrollHtml(totp,"otpForm")}<p id="gateMessage" class="auth-message" role="alert"></p>${foot}`;
+  } catch(error){ gateMessage("OTP 등록을 시작하지 못했습니다. ("+error.message+")"); }
+}
+async function submitOtp(event){
+  event.preventDefault();
+  const button = event.target.querySelector('button[type="submit"]');
+  const code = gateCard.querySelector("#otpCode").value.replace(/\D/g,"");
+  button.disabled = true;
+  gateMessage("확인하는 중…",true);
+  try {
+    // 인증이 끝나면 Supabase가 로그인 상태 변경을 알리고, 그때 enterApp이 이어서 진행됨
+    user = null;
+    await verifyOtp(code,otpPending);
+    otpPending = null;
+    gateMessage("확인되었습니다. 들어가는 중…",true);
+    setTimeout(async()=>{ if(!user){ const account = await currentUser(); if(account) enterApp(account); } },3000);
+  } catch(error){
+    gateMessage(error.message);
+    button.disabled = false;
+  }
+}
+async function currentUser(){
+  const {data} = await db.auth.getUser();
+  return data.user;
+}
+// 회원 메뉴의 '2단계 인증' (선택 사항)
+async function openOtpDialog(){
+  let dialog = document.querySelector("#otpDialog");
+  if(!dialog){
+    dialog = document.createElement("dialog");
+    dialog.id = "otpDialog";
+    dialog.className = "pwdialog otpdialog";
+    dialog.setAttribute("aria-labelledby","otpTitle");
+    document.body.append(dialog);
+    dialog.addEventListener("click",otpDialogClick);
+    dialog.addEventListener("submit",otpDialogSubmit);
+  }
+  const head = '<h2 id="otpTitle">2단계 인증 (구글 OTP)</h2>';
+  const close = '<div class="pwbuttons"><button type="button" class="soft" data-otp="close">닫기</button></div>';
+  dialog.innerHTML = head+'<p class="hint">확인하는 중…</p>';
+  if(!dialog.open) dialog.showModal();
+  try {
+    if(await hasOtp()){
+      dialog.innerHTML = head+`<p class="otpon">사용 중</p><p class="hint">로그인할 때마다 비밀번호와 함께 구글 OTP의 6자리 숫자를 확인합니다.</p>
+        ${adminRole?'<p class="hint">관리자는 2단계 인증을 끌 수 없습니다.</p>':'<p class="hint">끄면 비밀번호만으로 로그인됩니다.</p>'}
+        <p id="otpMessage" class="auth-message" role="alert"></p><div class="pwbuttons"><button type="button" class="soft" data-otp="close">닫기</button>${adminRole?"":'<button type="button" class="linkbtn withdraw" data-otp="off">2단계 인증 끄기</button>'}</div>`;
+      return;
+    }
+    dialog.innerHTML = head+`<p class="hint">비밀번호가 새어 나가도 내 휴대폰 없이는 로그인할 수 없게 막아 줍니다. 선택 사항입니다.</p>
+      <div class="pwbuttons"><button type="button" class="soft" data-otp="close">닫기</button><button type="button" class="primary" data-otp="start">등록 시작</button></div>`;
+  } catch(error){
+    dialog.innerHTML = head+`<p class="auth-message" role="alert">불러오지 못했습니다. (${safe(error.message)})</p>${close}`;
+  }
+}
+const otpMsg = (text,ok=false)=>{ const box=document.querySelector("#otpMessage"); if(box){ box.textContent=text; box.classList.toggle("ok",ok); } };
+async function otpDialogClick(event){
+  const dialog = event.currentTarget;
+  const action = event.target.closest("[data-otp]")?.dataset.otp;
+  if(action === "close"){ otpPending = null; dialog.close(); return; }
+  if(action === "start"){
+    try {
+      const totp = await startOtpEnroll();
+      dialog.innerHTML = `<h2 id="otpTitle">2단계 인증 등록</h2>${otpEnrollHtml(totp,"otpDialogForm")}<p id="otpMessage" class="auth-message" role="alert"></p><p class="hint">${otpHelp}</p>
+        <div class="pwbuttons"><button type="button" class="soft" data-otp="close">취소</button></div>`;
+      dialog.querySelector("#otpCode").focus();
+    } catch(error){ alert("OTP 등록을 시작하지 못했습니다. ("+error.message+")"); }
+  }
+  if(action === "off"){
+    if(!confirm("2단계 인증을 끌까요? 이후에는 비밀번호만으로 로그인됩니다.")) return;
+    try {
+      const {data,error} = await db.auth.mfa.listFactors();
+      if(error) throw error;
+      for(const f of data.all || []){
+        const {error:e} = await db.auth.mfa.unenroll({factorId:f.id});
+        if(e) throw e;
+      }
+      await db.auth.refreshSession();
+      openOtpDialog();
+    } catch(error){ otpMsg("끄지 못했습니다. 로그아웃 후 다시 로그인해서 시도해 주세요. ("+error.message+")"); }
+  }
+}
+async function otpDialogSubmit(event){
+  if(event.target.id !== "otpDialogForm") return;
+  event.preventDefault();
+  const button = event.target.querySelector('button[type="submit"]');
+  button.disabled = true;
+  otpMsg("확인하는 중…",true);
+  try {
+    await verifyOtp(event.target.querySelector("#otpCode").value.replace(/\D/g,""),otpPending);
+    otpPending = null;
+    openOtpDialog();
+  } catch(error){ otpMsg(error.message); button.disabled = false; }
+}
+document.querySelector("#otpSettings")?.addEventListener("click",openOtpDialog);
+// 마스터: 회원·관리자의 OTP 초기화 (휴대폰 분실 등)
+async function resetOtp(email){
+  if(!confirm(`${email} 계정의 2단계 인증(구글 OTP)을 초기화할까요?\n본인 확인을 마친 경우에만 진행하세요.`)) return;
+  try {
+    const n = await adminCall("admin_reset_mfa",{target_email:email});
+    alert(n ? `${email} 계정의 OTP를 초기화했습니다. 다음 로그인 때 비밀번호만으로 들어가며, 관리자라면 OTP를 새로 등록하게 됩니다.` : "이 계정에는 등록된 OTP가 없습니다.");
+  } catch(error){ alert("초기화하지 못했습니다. ("+error.message+")"); return; }
+  adminCache.logs = null;
+}
 async function enterApp(account){
   // 방금 로그인 버튼을 눌렀다면(claimPending) 이전 시도가 멈춰 있어도 처음부터 다시 진행한다
   if(user?.id === account.id && !claimPending) return;
+  if(!(await otpCheck(account))) return;
   if(wantsAdmin()) return enterAdmin(account);
   const seq = ++enterSeq;
   user = account;
@@ -2322,7 +2546,7 @@ document.querySelector("#pwForm").addEventListener("submit",async event=>{
   pwMessage("확인하는 중…",true);
   try {
     // 현재 비밀번호 확인 (다시 로그인) 후 이 기기를 현재 기기로 다시 등록
-    const {error:signError}=await db.auth.signInWithPassword({email:user.email,password:current});
+    const {error:signError}=await db.auth.signInWithPassword({email:user.email,password:current,options:{captchaToken:await captchaToken("pwCaptcha")}});
     if(signError) throw new Error(/invalid login/i.test(signError.message)?"현재 비밀번호가 맞지 않습니다.":signError.message);
     await claimSession();
     const {error}=await db.auth.updateUser({password:next});
