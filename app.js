@@ -2011,10 +2011,12 @@ async function enterAdmin(account){
   let otpReady = true;
   try { otpReady = await hasOtp(); } catch {}
   if(!otpReady){ showOtpGate(account,"enroll"); return; }
-  let me = null;
-  try { me = (await adminCall("admin_me"))?.[0] || null; } catch { me = null; }
+  let me = null, meFailed = false;
+  try { me = (await adminCall("admin_me"))?.[0] || null; } catch { me = null; meFailed = true; }
   if(user?.id !== account.id) return;
   adminName = String(me?.name || "").trim();
+  // 이름을 이미 저장했는데 잠깐 못 불러온 경우에는 이름을 다시 묻지 않음
+  if(!adminName && meFailed) adminName = String(account.email || "").split("@")[0];
   if(!adminName){ showAdminNameGate(account); return; }
   openAdminMode(account);
 }
@@ -2375,6 +2377,13 @@ async function enterApp(account){
   if(user?.id === account.id && !claimPending) return;
   if(!(await otpCheck(account))) return;
   if(wantsAdmin()) return enterAdmin(account);
+  // 관리자 계정은 일반 로그인으로 들어와도 사업장 정보를 묻지 않고 관리자 모드로 연다
+  let adminAs = null;
+  try { adminAs = (await withTimeout(db.rpc("admin_role"), 8000))?.data ?? null; } catch {}
+  if(adminAs === "master" || adminAs === "viewer"){
+    try { sessionStorage.setItem(adminFlag, "1"); } catch {}
+    return enterAdmin(account);
+  }
   const seq = ++enterSeq;
   user = account;
   if(!(await startSession())) return;
