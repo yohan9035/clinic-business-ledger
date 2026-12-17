@@ -2241,14 +2241,22 @@ async function verifyOtp(code,factorId){
   const {error} = await db.auth.mfa.challengeAndVerify({factorId,code});
   if(error) throw new Error(/invalid|expired/i.test(error.message) ? "코드가 맞지 않습니다. 앱에 지금 표시된 6자리를 입력해 주세요." : error.message);
 }
+const otpShield='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>';
 function otpEnrollHtml(totp,formId){
-  return `<ol class="otpsteps">
-      <li>휴대폰에 <b>Google Authenticator</b>(구글 OTP) 앱을 설치하세요. <span class="muted small">(아이폰: App Store · 안드로이드: Play 스토어)</span></li>
-      <li>앱에서 <b>+</b> → <b>QR 코드 스캔</b>을 누르고 아래 QR 코드를 비추세요.</li>
-      <li>앱에 나온 <b>6자리 숫자</b>를 입력하세요.</li></ol>
-    <img class="otpqr" src="${safe(totp.qr_code)}" alt="구글 OTP 등록용 QR 코드" width="180" height="180">
-    <details class="otpsecret"><summary>QR 코드를 찍을 수 없나요?</summary><p class="hint">앱에서 <b>설정 키 입력</b>을 누르고 아래 키를 입력하세요.</p><code>${safe(totp.secret)}</code></details>
-    <form id="${formId}" class="gateform" novalidate><label>인증 코드 6자리<input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"></label><button class="primary" type="submit">등록하기</button></form>`;
+  return `<div class="otpenroll">
+      <ol class="otpsteps">
+        <li><b class="otpnum">1</b><div><strong>구글 OTP 앱 설치</strong><span>휴대폰에 <a href="https://apps.apple.com/app/google-authenticator/id388497605" target="_blank" rel="noopener">아이폰</a> · <a href="https://play.google.com/store/apps/details?id=com.google.android.apps.authenticator2" target="_blank" rel="noopener">안드로이드</a>용 Google Authenticator를 설치하세요.</span></div></li>
+        <li><b class="otpnum">2</b><div><strong>QR 코드 스캔</strong><span>앱에서 <b>+</b> → <b>QR 코드 스캔</b>을 누르고 화면의 QR 코드를 비추세요.</span></div></li>
+        <li><b class="otpnum">3</b><div><strong>6자리 숫자 입력</strong><span>앱에 나온 숫자를 아래 칸에 입력하세요.</span></div></li>
+      </ol>
+      <div class="otpqrcard"><img class="otpqr" src="${safe(totp.qr_code)}" alt="구글 OTP 등록용 QR 코드" width="168" height="168">
+        <details class="otpsecret"><summary>QR 코드를 찍을 수 없나요?</summary><p>앱에서 <b>설정 키 입력</b>을 누르고 아래 키를 입력하세요.</p><code>${safe(totp.secret)}</code></details></div>
+    </div>
+    <form id="${formId}" class="otpcodeform" novalidate><label for="otpCode">인증 코드 6자리</label><div class="otpcoderow"><input id="otpCode" class="otpinput" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"><button class="primary" type="submit">등록하기</button></div></form>`;
+}
+function otpShell(title,sub,body,buttons){
+  return `<div class="otpbox"><div class="otphead"><span class="otpicon">${otpShield}</span><div><h2 id="otpTitle">${title}</h2>${sub?`<p>${sub}</p>`:""}</div><button type="button" class="otpx" data-otp="close" aria-label="닫기">×</button></div>
+    <div class="otpbody">${body}</div>${buttons?`<div class="otpfoot">${buttons}</div>`:""}</div>`;
 }
 async function showOtpGate(account,mode){
   document.body.classList.remove("signed-out");
@@ -2300,27 +2308,34 @@ async function openOtpDialog(){
   if(!dialog){
     dialog = document.createElement("dialog");
     dialog.id = "otpDialog";
-    dialog.className = "pwdialog otpdialog";
+    dialog.className = "otpdialog";
     dialog.setAttribute("aria-labelledby","otpTitle");
     document.body.append(dialog);
     dialog.addEventListener("click",otpDialogClick);
     dialog.addEventListener("submit",otpDialogSubmit);
   }
-  const head = '<h2 id="otpTitle">2단계 인증 (구글 OTP)</h2>';
-  const close = '<div class="pwbuttons"><button type="button" class="soft" data-otp="close">닫기</button></div>';
-  dialog.innerHTML = head+'<p class="hint">확인하는 중…</p>';
+  const title = "2단계 인증";
+  dialog.innerHTML = otpShell(title,"구글 OTP","<p class=\"hint\">확인하는 중…</p>","");
   if(!dialog.open) dialog.showModal();
   try {
     if(await hasOtp()){
-      dialog.innerHTML = head+`<p class="otpon">사용 중</p><p class="hint">로그인할 때마다 비밀번호와 함께 구글 OTP의 6자리 숫자를 확인합니다.</p>
-        ${adminRole?'<p class="hint">관리자는 2단계 인증을 끌 수 없습니다.</p>':'<p class="hint">끄면 비밀번호만으로 로그인됩니다.</p>'}
-        <p id="otpMessage" class="auth-message" role="alert"></p><div class="pwbuttons"><button type="button" class="soft" data-otp="close">닫기</button>${adminRole?"":'<button type="button" class="linkbtn withdraw" data-otp="off">2단계 인증 끄기</button>'}</div>`;
+      dialog.innerHTML = otpShell(title,"구글 OTP",
+        `<div class="otpstatus on"><span class="otpdot"></span><div><strong>사용 중</strong><span>로그인할 때마다 비밀번호와 함께 구글 OTP의 6자리 숫자를 확인합니다.</span></div></div>
+        <p class="otpnote">${adminRole?"관리자 계정은 2단계 인증을 끌 수 없습니다.":"휴대폰을 바꾸게 되면 미리 끄고, 새 휴대폰에서 다시 등록하세요."}</p>
+        <p id="otpMessage" class="auth-message" role="alert"></p>`,
+        `${adminRole?"":'<button type="button" class="linkbtn otpoff" data-otp="off">2단계 인증 끄기</button>'}<button type="button" class="primary" data-otp="close">확인</button>`);
       return;
     }
-    dialog.innerHTML = head+`<p class="hint">비밀번호가 새어 나가도 내 휴대폰 없이는 로그인할 수 없게 막아 줍니다. 선택 사항입니다.</p>
-      <div class="pwbuttons"><button type="button" class="soft" data-otp="close">닫기</button><button type="button" class="primary" data-otp="start">등록 시작</button></div>`;
+    dialog.innerHTML = otpShell(title,"구글 OTP · 선택 사항",
+      `<div class="otpstatus"><span class="otpdot"></span><div><strong>사용 안 함</strong><span>지금은 비밀번호만으로 로그인합니다.</span></div></div>
+      <ul class="otpbenefits">
+        <li>비밀번호가 새어 나가도 <b>내 휴대폰 없이는</b> 로그인할 수 없어요.</li>
+        <li>매출·비용 같은 장부 정보를 한 번 더 지켜 줍니다.</li>
+        <li>등록은 1분이면 끝나요. 무료입니다.</li>
+      </ul>`,
+      '<button type="button" class="soft" data-otp="close">나중에</button><button type="button" class="primary" data-otp="start">등록 시작</button>');
   } catch(error){
-    dialog.innerHTML = head+`<p class="auth-message" role="alert">불러오지 못했습니다. (${safe(error.message)})</p>${close}`;
+    dialog.innerHTML = otpShell(title,"",`<p class="auth-message" role="alert">불러오지 못했습니다. (${safe(error.message)})</p>`,'<button type="button" class="soft" data-otp="close">닫기</button>');
   }
 }
 const otpMsg = (text,ok=false)=>{ const box=document.querySelector("#otpMessage"); if(box){ box.textContent=text; box.classList.toggle("ok",ok); } };
@@ -2331,8 +2346,8 @@ async function otpDialogClick(event){
   if(action === "start"){
     try {
       const totp = await startOtpEnroll();
-      dialog.innerHTML = `<h2 id="otpTitle">2단계 인증 등록</h2>${otpEnrollHtml(totp,"otpDialogForm")}<p id="otpMessage" class="auth-message" role="alert"></p><p class="hint">${otpHelp}</p>
-        <div class="pwbuttons"><button type="button" class="soft" data-otp="close">취소</button></div>`;
+      dialog.innerHTML = otpShell("2단계 인증 등록","구글 OTP 앱으로 3단계만 따라 하세요",
+        `${otpEnrollHtml(totp,"otpDialogForm")}<p id="otpMessage" class="auth-message" role="alert"></p><p class="otpnote">${otpHelp}</p>`,"");
       dialog.querySelector("#otpCode").focus();
     } catch(error){ alert("OTP 등록을 시작하지 못했습니다. ("+error.message+")"); }
   }
