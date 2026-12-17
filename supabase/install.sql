@@ -658,7 +658,7 @@ grant execute on function public.admin_clear_dep_request(uuid) to authenticated;
 -- ========== 새 가입 신청 알림 메일 (마스터에게) ==========
 -- Resend API 키는 Supabase Vault에 'resend_api_key' 이름으로 넣어 두어야 보냅니다. 키가 없으면 조용히 건너뜁니다.
 do $$ begin
-  create extension if not exists pg_net;
+  create extension if not exists pg_net schema extensions;
 exception when others then
   raise notice 'pg_net 확장을 켤 수 없어 알림 메일을 보내지 않습니다: %', sqlerrm;
 end $$;
