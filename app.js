@@ -2245,7 +2245,10 @@ const otpShield='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v
 function otpEnrollHtml(totp,formId){
   return `<div class="otpenroll">
       <ol class="otpsteps">
-        <li><b class="otpnum">1</b><div><strong>구글 OTP 앱 설치</strong><span>휴대폰에 <a href="https://apps.apple.com/app/google-authenticator/id388497605" target="_blank" rel="noopener">아이폰</a> · <a href="https://play.google.com/store/apps/details?id=com.google.android.apps.authenticator2" target="_blank" rel="noopener">안드로이드</a>용 Google Authenticator를 설치하세요.</span></div></li>
+        <li><b class="otpnum">1</b><div><strong>구글 OTP 앱 설치</strong><span>검색하지 말고 아래 버튼으로 공식 앱 화면을 바로 여세요. 검색 결과 맨 위의 '광고' 앱은 다른 앱입니다.</span>
+          <div class="otpstores"><a class="otpstore" href="https://apps.apple.com/app/google-authenticator/id388497605" target="_blank" rel="noopener"><small>아이폰</small>App Store에서 열기</a><a class="otpstore" href="https://play.google.com/store/apps/details?id=com.google.android.apps.authenticator2" target="_blank" rel="noopener"><small>안드로이드</small>Play 스토어에서 열기</a></div>
+          <dl class="otpcheck"><div><dt>앱 이름</dt><dd>Google Authenticator</dd></div><div><dt>개발자</dt><dd>Google LLC</dd></div><div><dt>가격</dt><dd>무료 (결제·구독 요구 없음)</dd></div></dl>
+          <span class="otpwarn">이름이 비슷해도 개발자가 Google LLC가 아니거나, 유료 결제를 요구하면 설치하지 마세요.</span></div></li>
         <li><b class="otpnum">2</b><div><strong>QR 코드 스캔</strong><span>앱에서 <b>+</b> → <b>QR 코드 스캔</b>을 누르고 화면의 QR 코드를 비추세요.</span></div></li>
         <li><b class="otpnum">3</b><div><strong>6자리 숫자 입력</strong><span>앱에 나온 숫자를 아래 칸에 입력하세요.</span></div></li>
       </ol>

@@ -113,3 +113,6 @@ tr.depreqrow td{background:#fffcf2}.depreqcount{color:#8a5a00}
 .gate .authcard>*{min-width:0}.gate .otpenroll{grid-template-columns:minmax(0,1fr)}.gate .otpcodeform{min-width:0}.gate .otpqrcard{justify-self:center}
 @media(max-width:560px){.otpenroll{grid-template-columns:1fr}.otpqrcard{justify-self:center}.otphead,.otpbody{padding-left:18px;padding-right:18px}.otpfoot{padding:12px 18px 16px}}
 .otpcoderow .primary{width:auto;flex:none}.otpcoderow .otpinput{width:100%}
+.otpstores{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.otpstore{display:grid;padding:7px 12px;border-radius:10px;background:#14213d;color:#fff!important;text-decoration:none;font-size:13.5px;font-weight:650;line-height:1.25}.otpstore small{font-size:11px;font-weight:500;color:#c9d2e6}.otpstore:hover{background:#1c2f96}
+.otpcheck{margin:0 0 6px;display:grid;gap:3px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fafbfe;font-size:13px}.otpcheck div{display:flex;gap:8px}.otpcheck dt{flex:none;width:52px;color:var(--muted)}.otpcheck dd{margin:0;font-weight:650;color:#14213d}
+.otpsteps .otpwarn{display:block;color:#a03932;font-size:12.5px}
