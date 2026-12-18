@@ -120,3 +120,5 @@ tr.depreqrow td{background:#fffcf2}.depreqcount{color:#8a5a00}
 .assets .highearner{margin:10px 0 4px}
 .asset-amount{min-width:0}.assetrow{align-items:start}
 .asset-amount-note{margin:4px 0 0;font-size:12px;line-height:1.4;color:#c0392b;font-weight:600}
+
+nav a.navguide{display:flex;align-items:center;gap:11px;color:var(--muted);padding:13px;border-radius:9px;font-weight:600;text-decoration:none;border:1px dashed #c9d4ea;margin-top:4px}nav a.navguide:hover{background:#f1f5fb;color:#1c2f96}.guidebtn{flex-basis:100%;display:flex;align-items:center;justify-content:center;gap:7px;margin-top:4px;padding:10px 12px;border-radius:9px;background:#e9effb;color:#1c2f96;font-weight:650;font-size:14px;text-decoration:none}.guidebtn:hover{background:#dfe7f8}.admin-mode:not(.viewing-member) nav a.navguide{display:none}@media(max-width:700px){.sidebar nav a.navguide{font-size:14px;padding:8px 6px;gap:5px;margin-top:0;border:0}.sidebar nav a.navguide svg{width:16px;height:16px}}@media(max-width:700px){.sidebar nav button,.sidebar nav a.navguide{white-space:nowrap;font-size:13px;letter-spacing:-.03em}.sidebar nav .gl{display:none}}

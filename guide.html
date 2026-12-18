@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>입력 가이드 · 택스차트</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="icon" href="assets/taxdoctor-logo.jpg">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f6fb,#10142a);--card:light-dark(#fff,#191e3a);--ink:light-dark(#14213d,#e8ecf7);--muted:light-dark(#56627a,#a9b3cc);--navy:#1c2f96;--line:light-dark(#e1e6f0,#2b3257);--accent:#ff6b2c;--warn:light-dark(#fff3ee,#3a2219);--ok:light-dark(#eef4ff,#1b2550)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.65 "Pretendard","Noto Sans KR",system-ui,sans-serif;overflow-x:clip;word-break:keep-all}
+html{scroll-padding-top:72px}
+.bar{background:var(--navy);color:#fff;border-bottom:1px solid #ffffff22}.bar{display:flex;justify-content:space-between;gap:12px;padding:10px max(20px,calc((100% - 1140px)/2));font-size:15px;font-weight:600}.bar a{color:#fff;text-decoration:none}.bar a:hover{text-decoration:underline}
+.top{background:var(--navy);color:#fff}
+.top .in{max-width:1180px;margin:auto;padding:52px 20px 44px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:36px;align-items:center}
+.top h1{font-size:clamp(32px,5vw,50px);line-height:1.08;margin:0 0 14px;letter-spacing:-.04em}
+.top p{margin:0 0 10px;color:#d4def6;font-size:17px}
+.top img{width:100%;border-radius:14px;box-shadow:0 18px 40px #0005;background:#fff}
+.steps{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px;padding:0;list-style:none}
+.steps li{background:#ffffff1f;border-radius:999px;padding:6px 13px;font-size:14.5px}
+.steps b{color:#ffb38f;margin-right:4px}
+nav.toc{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line)}
+nav.toc .scroll{max-width:1180px;margin:auto;display:flex;gap:4px;padding:8px 16px;overflow-x:auto;white-space:nowrap}
+nav.toc a{color:var(--muted);text-decoration:none;font-size:14.5px;padding:8px 11px;border-radius:8px;flex:none}
+nav.toc a:hover,nav.toc a:focus-visible{background:var(--ok);color:var(--ink)}
+main{max-width:1180px;margin:auto;padding:12px 20px 60px}
+section{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:30px clamp(16px,3.5vw,40px);margin-top:26px}
+h2{font-size:clamp(24px,3.2vw,32px);line-height:1.15;margin:0 0 6px;letter-spacing:-.035em}
+h2 .n{display:inline-grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--navy);color:#fff;font-size:18px;margin-right:10px;vertical-align:3px}
+h3{font-size:19px;margin:26px 0 8px;letter-spacing:-.02em}
+.lead{color:var(--muted);margin:0 0 18px}
+figure{margin:18px 0 8px}
+figure img{width:100%;height:auto;display:block;border-radius:12px;border:1px solid var(--line);background:#fff}
+figure.narrow{max-width:600px;margin-inline:auto}figure.mid{max-width:820px;margin-inline:auto}
+figcaption{font-size:14px;color:var(--muted);margin-top:8px}
+.pair{display:grid;gap:14px}
+.tag{display:inline-block;font-size:13px;font-weight:700;border-radius:6px;padding:2px 8px;margin-bottom:6px;background:var(--ok);color:var(--navy)}
+:root[data-theme=dark] .tag{color:#c7d3ff}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .tag{color:#c7d3ff}}
+ol.call{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:9px;counter-reset:c}
+ol.call li{counter-increment:c;position:relative;padding-left:38px}
+ol.call li::before{content:counter(c);position:absolute;left:0;top:1px;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-weight:700;font-size:14px;display:grid;place-items:center}
+.box{border-radius:12px;padding:14px 18px;margin-top:16px}
+.box.warn{background:var(--warn);border-left:5px solid var(--accent)}
+.box.good{background:var(--ok);border-left:5px solid var(--navy)}
+.box strong{display:block;margin-bottom:4px}
+.box ul{margin:4px 0 0;padding-left:20px}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:14px;padding:0;list-style:none}
+.flow li{background:var(--ok);border-radius:12px;padding:12px 14px;font-weight:600;font-size:15.5px}
+.flow li span{display:block;color:var(--accent);font-size:13px;font-weight:800}
+.check{list-style:none;padding:0;display:grid;gap:8px}
+.check li{padding-left:30px;position:relative}
+.check li::before{content:"";position:absolute;left:2px;top:5px;width:16px;height:16px;border:2px solid var(--navy);border-radius:4px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px 28px}
+.cols h3{margin-top:14px}
+.cols ul{margin:0;padding-left:20px}
+footer{max-width:1180px;margin:auto;padding:0 20px 50px;color:var(--muted);font-size:14px}
+.sample{font-size:13.5px;color:var(--muted)}
+a{color:inherit}
+@media(max-width:820px){.top .in{grid-template-columns:1fr}}
+@media print{.bar,nav.toc{display:none}h2,h3,.lead,.tag{break-after:avoid}section+section{break-before:page}ol.call li,.box{break-inside:avoid}section{break-inside:auto;border:0;padding:10px 0}figure{break-inside:avoid}.top{print-color-adjust:exact;-webkit-print-color-adjust:exact}body{background:#fff}}
+</style>
+</head>
+<body>
+<div class="bar"><a href="./">← 택스차트로 돌아가기</a><a href="assets/guide/taxchart-input-guide.pdf">PDF로 받기</a></div>
+<header class="top"><div class="in">
+  <div>
+    <h1>택스차트 입력 가이드</h1>
+    <p>실제 입력 화면 위에 말풍선으로, 어느 칸에 무엇을 넣는지 하나씩 보여 드립니다.</p>
+    <p>한 달에 한 번, 5분이면 충분합니다.</p>
+    <ul class="steps">
+      <li><b>1</b>달 선택</li><li><b>2</b>매출</li><li><b>3</b>인건비</li><li><b>4</b>카드 비용</li><li><b>5</b>계좌이체 비용</li><li><b>6</b>장비 산 달은 감가상각</li><li><b>7</b>결과 확인</li>
+    </ul>
+  </div>
+  <img src="assets/guide/hero.jpg" alt="택스차트 월별 입력 화면 전체 모습">
+</div></header>
+
+<nav class="toc" aria-label="목차"><div class="scroll">
+  <a href="#start">로그인</a><a href="#screen">화면 구성</a><a href="#sales">매출</a><a href="#payroll">인건비</a><a href="#card">카드 비용</a><a href="#transfer">계좌이체 비용</a><a href="#asset">감가상각 자산</a><a href="#reset">감가상각 리셋</a><a href="#overview">연간 현황</a><a href="#tax">소득세 예측</a><a href="#security">보안·OTP</a><a href="#notes">주의사항</a>
+</div></nav>
+
+<main>
+<p class="sample">화면의 병원 이름과 금액은 모두 설명을 위한 예시입니다.</p>
+
+<section id="start">
+  <h2><span class="n">0</span>로그인</h2>
+  <p class="lead">taxchart.kr 에 들어가 이메일과 비밀번호로 로그인합니다. 처음이라면 회원가입 후 관리자 승인을 받으면 사용할 수 있습니다.</p>
+  <figure class="narrow"><img src="assets/guide/login.jpg" alt="로그인 화면과 말풍선 설명" loading="lazy"></figure>
+  <ol class="call">
+    <li>가입한 이메일을 입력합니다.</li>
+    <li>비밀번호를 입력합니다. (영문과 숫자를 섞어 8자 이상)</li>
+    <li>로그인을 누릅니다. 2단계 인증(구글 OTP)을 켜 두셨다면 다음 화면에서 OTP 6자리를 입력합니다.</li>
+    <li>처음이시면 회원가입을 누르세요. 사업장 정보를 제출하면 관리자 승인 후 사용할 수 있습니다.</li>
+    <li>비밀번호를 잊으셨다면 여기서 재설정 메일을 받습니다.</li>
+    <li>궁금한 점은 카카오톡 '택스닥터' 채널로 물어보세요.</li>
+  </ol>
+</section>
+
+<section id="screen">
+  <h2><span class="n">1</span>화면 구성</h2>
+  <p class="lead">로그인하면 '월별 입력' 화면이 열립니다. 입력한 내용은 자동으로 저장됩니다.</p>
+  <figure><img src="assets/guide/layout.jpg" alt="월별 입력 화면 구성과 말풍선 설명" loading="lazy"></figure>
+  <ol class="call">
+    <li>왼쪽 메뉴: 월별 입력 / 연간 현황 / 소득세 예측</li>
+    <li>입력하면 자동 저장되고 '클라우드에 저장됨'이 표시됩니다.</li>
+    <li>'2단계 인증'에서 구글 OTP를 켤 수 있습니다. (아래 <a href="#security">보안</a> 참고)</li>
+    <li>오른쪽 위 '귀속연도'에서 입력할 연도를 고릅니다.</li>
+    <li>1월~12월 버튼으로 입력할 달을 고릅니다.</li>
+    <li>그 달의 매출·비용·소득·소득률이 바로 계산되어 보입니다.</li>
+  </ol>
+  <h3>매달 입력 순서</h3>
+  <ol class="flow">
+    <li><span>①</span>월별 입력에서 달 선택</li>
+    <li><span>②</span>매출</li>
+    <li><span>③</span>인건비와 사대보험</li>
+    <li><span>④</span>카드 비용</li>
+    <li><span>⑤</span>계좌이체 비용</li>
+    <li><span>⑥</span>장비 산 달이면 감가상각 자산</li>
+    <li><span>⑦</span>연간 현황 · 소득세 예측 확인</li>
+  </ol>
+  <div class="box good"><strong>알아 두세요</strong>
+    <ul><li>금액은 숫자만 원 단위로 입력하세요. 쉼표는 자동으로 붙습니다.</li>
+    <li>칸이 모자라면 각 영역 오른쪽 위 [+] 버튼으로 칸을 늘릴 수 있습니다.</li>
+    <li>보안을 위해 30분 동안 사용하지 않으면 자동 로그아웃되고, 한 번에 한 기기에서만 로그인됩니다.</li></ul></div>
+</section>
+
+<section id="sales">
+  <h2><span class="n">2</span>매출</h2>
+  <p class="lead">왼쪽 칸에 매출 항목 이름, 오른쪽 칸에 그 달 금액을 입력합니다.</p>
+  <figure><img src="assets/guide/sales.jpg" alt="매출 입력 영역과 말풍선 설명" loading="lazy"></figure>
+  <ol class="call">
+    <li>항목 이름. 예) 카드 매출 / 현금 매출 / 공단 청구액 / 비급여 매출</li>
+    <li>그 달 금액. 항목 나누기가 헷갈리면 그 달 매출 합계 한 줄만 입력해도 됩니다.</li>
+    <li>칸이 모자라면 [+]로 늘립니다.</li>
+    <li>[삭제]는 그 줄만 지웁니다.</li>
+  </ol>
+  <div class="box warn"><strong>매달 같은 기준으로</strong>매출을 진료일·입금일 중 어느 시점 기준으로 잡을지는 담당자 안내에 따라 정하고, 매달 같은 기준으로 입력하세요.</div>
+</section>
+
+<section id="payroll">
+  <h2><span class="n">3</span>인건비와 사대보험</h2>
+  <p class="lead">급여대장을 보고 전체 직원의 급여총합계(세전) 하나만 입력하면 됩니다. 사업주 부담 4대보험료는 자동으로 계산됩니다.</p>
+  <div class="pair">
+    <div><span class="tag">체크 전</span><figure><img src="assets/guide/payroll_closed.jpg" alt="고액 급여 직원 체크박스, 체크 전" loading="lazy"></figure></div>
+    <div><span class="tag">체크 후 (펼쳐진 화면)</span><figure><img src="assets/guide/payroll.jpg" alt="인건비와 사대보험 영역, 체크박스를 켜서 펼친 화면과 말풍선 설명" loading="lazy"></figure></div>
+  </div>
+  <ol class="call">
+    <li>급여총합계(세전): 원천세·직원 부담 보험료를 떼기 전 전체 직원 급여 합계입니다.</li>
+    <li>[전월 동일]: 지난달 급여 금액을 그대로 불러옵니다. 급여가 같은 달에 편리합니다.</li>
+    <li>페이닥터처럼 월급여가 국민연금 상한(2026년 6월까지 637만 원, 7월부터 659만 원)을 넘는 직원이 있다면 체크합니다.</li>
+    <li>체크하면 칸이 열립니다. '상한 넘는 직원 수'와 '그 직원들의 급여총액 합계(세전)'를 입력하세요. 위의 급여총합계는 전체 금액 그대로 둡니다.</li>
+    <li>[세전 급여총합계 + 사업주 부담 4대보험료]가 그 달 비용에 반영됩니다. 직원 부담 보험료와 원천세는 세전 급여에 이미 들어 있어 따로 더하지 않습니다.</li>
+    <li>원장님 본인 건강보험·장기요양보험료는 자동으로 추정해 넣어 드립니다. 따로 입력하지 마세요.</li>
+  </ol>
+  <div class="box warn"><strong>사대보험료 고지액은 넣지 마세요</strong>카드 비용·계좌이체 비용에 사대보험료를 넣으면 두 번 계산됩니다. 이미 자동으로 계산되고 있습니다.</div>
+</section>
+
+<section id="card">
+  <h2><span class="n">4</span>카드 비용</h2>
+  <p class="lead">카드사별로 한 줄씩, 그 달 사업용 카드 사용 금액 합계를 입력합니다.</p>
+  <figure><img src="assets/guide/card.jpg" alt="카드 비용 입력 영역과 말풍선 설명" loading="lazy"></figure>
+  <ol class="call">
+    <li>사대보험료를 카드로 결제했다면 그 금액을 뺀 나머지만 입력하세요.</li>
+    <li>카드 이름. 예) 신한 사업카드 / 현대 사업카드</li>
+    <li>그 달 사용 금액 합계. 개인 용도로 쓴 금액은 빼고 입력하세요.</li>
+    <li>카드가 더 있으면 [+]로 칸을 늘립니다.</li>
+  </ol>
+</section>
+
+<section id="transfer">
+  <h2><span class="n">5</span>계좌이체 비용</h2>
+  <p class="lead">월세, 관리비, 재료대, 기공료, 세무 기장료, 대출이자처럼 계좌로 낸 비용을 입력합니다.</p>
+  <figure><img src="assets/guide/transfer.jpg" alt="계좌이체 비용 입력 영역과 말풍선 설명" loading="lazy"></figure>
+  <ol class="call">
+    <li>사대보험료는 넣지 마세요. 감가상각 자산(기기·가구 등) 구입비를 계좌이체로 냈다면 여기에도 입력합니다.</li>
+    <li>노란우산공제 납입액은 여기 말고 '소득세 예측 → 노란우산공제 → 연간 부금 납입액'에 1년 치를 입력합니다.</li>
+    <li>월세처럼 매달 같은 비용은 처음 한 번만 입력하고 [정기결제 시작]을 누르세요.</li>
+    <li>정기결제 중인 줄입니다. 계약이 끝나면 마지막 달 화면에서 [해지]를 누르면 그 달까지만 반영됩니다.</li>
+    <li>[정기결제 시작]을 누르면 다음 달부터, 다음 해까지 자동으로 이어서 반영됩니다. [삭제]는 선택한 달의 그 줄만 지웁니다.</li>
+    <li>예) 계좌이체로 산 초음파 장비 1,200만 원. 택스차트가 그 달 비용에서 같은 금액을 빼고 감가상각비로 나눠 반영하므로 중복되지 않습니다.</li>
+  </ol>
+  <div class="cols">
+    <div class="box warn"><strong>넣지 말아야 할 것</strong><ul><li>사대보험료: 인건비 영역에서 자동 계산</li><li>직원 급여: 인건비 영역에 입력</li><li>노란우산공제: 소득세 예측 화면에 입력</li></ul></div>
+    <div class="box good"><strong>꼭 넣어야 할 것</strong><ul><li>감가상각에 등록한 자산 구입비를 계좌이체로 냈다면 여기에도 입력</li></ul></div>
+  </div>
+</section>
+
+<section id="asset">
+  <h2><span class="n">6</span>감가상각 자산 (장비·가구를 산 달)</h2>
+  <p class="lead">진료 장비, 진료 의자, 가구, 컴퓨터처럼 여러 해 쓰는 물건은 몇 년에 나눠 비용이 됩니다. 산 달 화면에서 체크하면 입력칸이 열립니다.</p>
+  <div class="pair">
+    <div><span class="tag">체크 전 (평소)</span><figure><img src="assets/guide/asset_closed.jpg" alt="감가상각 자산 체크박스, 체크 전" loading="lazy"></figure></div>
+    <div><span class="tag">체크 후 (펼쳐진 화면)</span><figure><img src="assets/guide/asset_open.jpg" alt="감가상각 자산 입력칸이 펼쳐진 화면과 말풍선 설명" loading="lazy"></figure></div>
+  </div>
+  <ol class="call">
+    <li>'이번달에 가구나 기기 등 50만원 이상의 물건을 구매하셨다면 체크해주세요'에 체크하면 입력칸이 열립니다. 입력된 달은 자동으로 체크되어 있습니다.</li>
+    <li>자산명. 예) 초음파 장비, 진료 의자</li>
+    <li>구입금액. 칸 아래 빨간 안내처럼, 이미 카드나 이체로 입력한 금액을 직접 빼지 마세요. 자동으로 차감됩니다.</li>
+    <li>결제수단: 카드 / 계좌이체 중 선택</li>
+    <li>내용연수: 4년 / 5년 / 6년 중 선택 (모르면 기본값 5년)</li>
+    <li>이 달에 반영되는 감가상각비가 자동으로 계산됩니다.</li>
+  </ol>
+  <div class="box warn"><strong>꼭 같이 해 주세요</strong><ul>
+    <li>구입금액은 카드 비용 또는 계좌이체 비용에도 그대로 입력해 두세요. 택스차트가 같은 금액을 빼고 감가상각비로 나눠 다시 반영합니다. (중복 걱정 없음)</li>
+    <li>체크를 끄면 그 달에 입력한 감가상각 자산이 모두 삭제됩니다. (삭제 전에 한 번 더 물어봅니다)</li>
+    <li>한 번에 100만 원 이하인 소액 물품은 산 해에 바로 비용처리할 수 있어 여기에 넣지 않아도 됩니다.</li></ul></div>
+</section>
+
+<section id="reset">
+  <h2><span class="n">7</span>감가상각 리셋 (1년에 한 번, 1월 화면)</h2>
+  <p class="lead">작년 이전에 산 장비·가구·인테리어가 있다면 1월 화면 아래쪽 '감가상각 리셋'에서 작년 말 잔액을 넣습니다.</p>
+  <figure><img src="assets/guide/reset.jpg" alt="1월 화면의 감가상각 리셋 영역과 말풍선 설명" loading="lazy"></figure>
+  <ol class="call">
+    <li>작년 말 감가상각 잔액(미상각잔액 합계)을 입력합니다.</li>
+    <li>[리셋하고 다시 계산]을 누릅니다.</li>
+    <li>잔액을 모르면 [담당자에게 입력 요청하기]를 누르세요. 요청 문구가 복사되고 택스닥터 카카오톡 채널이 열립니다. 담당자가 직접 입력해 드릴 수도 있습니다.</li>
+  </ol>
+  <div class="box good">감가상각 잔액은 종합소득세 신고(5~6월) 이후에 확정되므로, 그 뒤에 다시 맞춰질 수 있습니다.</div>
+</section>
+
+<section id="overview">
+  <h2><span class="n">8</span>연간 현황에서 확인하기</h2>
+  <p class="lead">왼쪽 메뉴 '연간 현황'에서 월별 매출·비용·소득과 소득률을 표와 그래프로 봅니다.</p>
+  <figure><img src="assets/guide/overview.jpg" alt="연간 현황 화면과 말풍선 설명" loading="lazy"></figure>
+  <ol class="call">
+    <li>올해 누적 매출·비용·소득·소득률</li>
+    <li>월별 매출·비용·소득 그래프</li>
+    <li>달 이름을 누르면 그 달 입력 화면으로 이동합니다.</li>
+    <li>[상세보기]를 누르면 그 달 비용이 어떻게 계산됐는지 열립니다.</li>
+  </ol>
+  <h3>[상세보기]를 누르면 열리는 화면</h3>
+  <figure class="mid"><img src="assets/guide/detail.jpg" alt="월별 비용 상세 창과 말풍선 설명" loading="lazy"></figure>
+  <ol class="call">
+    <li>급여총합계로 자동 계산된 사업주 부담 보험료</li>
+    <li>장비 구입금액은 감가상각비로 나눠 반영됩니다.</li>
+    <li>이체로 입력한 장비 금액은 자동으로 빠집니다. 그래서 중복되지 않습니다.</li>
+    <li>원장님 건강보험·장기요양보험 추정액이 자동으로 들어갑니다.</li>
+    <li>그 달에 반영된 비용 합계</li>
+  </ol>
+</section>
+
+<section id="tax">
+  <h2><span class="n">9</span>소득세 예측에서 확인하기</h2>
+  <p class="lead">왼쪽 메뉴 '소득세 예측'에서 조건을 넣으면 오른쪽에 연말 예상 세금이 바로 계산됩니다.</p>
+  <figure><img src="assets/guide/tax.jpg" alt="소득세 예측 화면과 말풍선 설명" loading="lazy"></figure>
+  <ol class="call">
+    <li>예측 방식: '미입력 월에 평균 적용'(추천)은 입력한 달의 평균으로 남은 달을 채워 연말 소득을 예상합니다. '입력한 금액으로 계산'은 지금까지 입력한 금액만으로 계산합니다.</li>
+    <li>실적 기준월: 보통 '최근 입력월 (자동)'으로 둡니다.</li>
+    <li>합산할 다른 종합소득금액: 병원 외에 다른 소득(임대소득 등)이 있으면 입력합니다.</li>
+    <li>노란우산공제 연간 부금 납입액: 올해 낼 1년 치를 입력하면 공제 한도를 자동 계산합니다.</li>
+    <li>추가 소득공제 / 국세 세액공제·감면: 담당자에게 안내받은 금액이 있으면 [+ 항목 추가]로 입력합니다.</li>
+    <li>기납부세액 합계: 올해 이미 낸 중간예납 등 세금(국세·지방세 합계)을 입력합니다.</li>
+    <li>연말 예상 종합소득세와 지방소득세 합계</li>
+    <li>이미 낸 세금을 빼고 연말에 더 낼 금액</li>
+  </ol>
+  <div class="box good">원장님 국민연금은 자동으로 소득공제에 반영됩니다. 따로 입력하지 마세요.</div>
+</section>
+
+<section id="security">
+  <h2><span class="n">10</span>보안: 2단계 인증(구글 OTP)</h2>
+  <p class="lead">OTP를 켜 두면 비밀번호가 새어 나가도 내 휴대폰 없이는 로그인할 수 없습니다. 아직 등록하지 않으셨다면 로그인 후 아래 창이 뜹니다. (같은 기기에서 7일에 한 번)</p>
+  <figure class="mid"><img src="assets/guide/otp.jpg" alt="2단계 인증 권유 창과 말풍선 설명" loading="lazy"></figure>
+  <ol class="call">
+    <li>[등록 시작]을 누르고 구글 OTP 앱으로 화면의 QR을 찍은 뒤, 앱에 나온 6자리를 넣으면 끝입니다. (1분)</li>
+    <li>[나중에]를 누르면 7일 뒤 다시 안내합니다. 왼쪽 아래 '2단계 인증'에서 언제든 켤 수 있습니다.</li>
+  </ol>
+  <h3>OTP를 켠 계정의 비밀번호 변경</h3>
+  <figure class="narrow"><img src="assets/guide/password.jpg" alt="비밀번호 변경 창, 구글 OTP 6자리 칸과 말풍선 설명" loading="lazy"></figure>
+  <ol class="call">
+    <li>OTP를 켜 둔 계정은 비밀번호를 바꿀 때 '구글 OTP 6자리' 칸이 함께 나옵니다. OTP 앱의 숫자를 넣어 주세요. 회원정보 제출, 감가상각 잔액 요청, 회원 탈퇴 때도 OTP 확인이 필요할 수 있습니다.</li>
+  </ol>
+  <div class="box warn"><strong>계정 지키기</strong><ul><li>비밀번호는 다른 사람과 공유하지 마세요. 직원에게 입력을 맡기실 때도 원장님 계정을 공유하기보다 담당자와 상의하세요.</li><li>병원 공용 PC에서는 사용 후 꼭 로그아웃하세요.</li></ul></div>
+</section>
+
+<section id="notes">
+  <h2>꼭 알아 두실 주의사항</h2>
+  <div class="cols">
+    <div><h3>세금은 '예상치'입니다</h3><ul><li>입력 금액과 기본 공제만으로 계산한 추정치입니다. 실제 신고 때는 부양가족 공제, 각종 세액공제·감면, 세무 조정 등으로 달라질 수 있습니다.</li><li>장비 구입, 대출 같은 중요한 결정 전에는 담당자와 상의하세요.</li></ul></div>
+    <div><h3>입력 기준은 매달 똑같이</h3><ul><li>매출·카드 비용의 기준 시점(사용일·결제일, 진료일·입금일)을 한 번 정하면 매달 같은 기준으로 입력하세요. 섞이면 소득률이 크게 틀어집니다.</li></ul></div>
+    <div><h3>비용이 아닌 돈은 넣지 마세요</h3><ul><li>대출 원금 상환 (이자만 비용)</li><li>임차보증금</li><li>종합소득세·지방소득세 납부액 (→ 기납부세액)</li><li>사업용 카드로 쓴 개인 지출</li></ul></div>
+    <div><h3>증빙을 꼭 챙기세요</h3><ul><li>카드 영수증, 세금계산서·계산서, 현금영수증 같은 증빙이 필요합니다.</li><li>건당 3만 원이 넘는 지출은 증빙이 없으면 가산세가 붙을 수 있습니다.</li><li>계좌이체 비용도 계약서·세금계산서 등을 보관하세요.</li></ul></div>
+    <div><h3>인건비는 실제 근무·지급 기준</h3><ul><li>실제로 근무하고 급여를 받은 직원만 입력하세요. 가족 직원도 마찬가지입니다.</li></ul></div>
+    <div><h3>한도가 있는 비용, 개업 전 비용</h3><ul><li>접대비 등은 세법상 한도가 있어 전부 인정되지 않을 수 있습니다.</li><li>개업 전 준비기간 비용은 '개업 전'으로 표시되며, 세무상 인정 여부는 담당자 확인이 필요합니다.</li></ul></div>
+  </div>
+  <h3>자주 하는 실수 체크리스트</h3>
+  <ul class="check">
+    <li>사대보험료를 카드·계좌이체 비용에 또 넣지 않았나요?</li>
+    <li>노란우산공제를 계좌이체 비용에 넣지 않았나요?</li>
+    <li>장비 구입금액을 감가상각 자산에만 넣고, 카드·계좌이체 비용에는 빠뜨리지 않았나요?</li>
+    <li>월세 같은 정기결제를 매달 새로 입력해서 두 번 들어가지 않았나요?</li>
+    <li>원장님 본인 건강보험료를 따로 입력하지 않았나요? (자동 반영)</li>
+    <li>대출 원금, 보증금, 개인 지출을 비용으로 넣지 않았나요?</li>
+    <li>귀속연도와 달을 맞게 골랐나요?</li>
+  </ul>
+  <div class="box good"><strong>도움이 필요할 때</strong>입력하다 헷갈리는 부분은 카카오톡 '택스닥터' 채널로 편하게 물어보세요. <a href="https://pf.kakao.com/_LisPT/chat" target="_blank" rel="noopener">카카오톡 채널 열기</a></div>
+</section>
+</main>
+<footer>택스차트는 택스닥터가 만든, 기록하면 세금이 보이는 차트입니다. 예상 세액은 입력 내용을 바탕으로 한 추정치이며, 실제 신고 세액과 다를 수 있습니다.</footer>
+</body>
+</html>
