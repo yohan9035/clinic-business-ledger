@@ -939,6 +939,7 @@ function taxPage(){
   const input=(id,label)=>`<label>${label}<input inputmode="numeric" data-tax="${id}" placeholder="0원" value="${fmt(s[id]??"")}"></label>`;
   return heading(year+"년 소득세 예측","예상 연간 손익과 공제액으로 개인사업자 세액을 추정합니다.")+jointNote()+prepNote()+
     `<div class="taxgrid"><section class="panel"><div class="panelhead"><h2>예측 조건</h2></div><div class="taxfields">
+    <p class="hint taxeasy">입력하기 어려우시면 모든 항목에 숫자를 입력하지 않아도 됩니다. 실제 금액과 예상 금액이 크게 차이 나지 않습니다.</p>
     <label>예측 방식<select data-tax="mode"><option value="average">미입력 월에 평균 적용 (연말 소득률 예상)</option><option value="entered" ${s.mode==="entered"?"selected":""}>입력한 금액으로 계산 (현재 시점에서 계산)</option></select></label>
     ${carryField}<label>실적 기준월<select data-tax="cutoff" ${s.mode==="entered"?"disabled":""}><option value="">최근 입력월 (자동)</option>${[0,...months].map(m=>`<option value="${m}" ${s.cutoff===String(m)?"selected":""}>${m?m+"월까지":"실적 없음"}</option>`).join("")}</select></label>
     <p class="hint">기준월 이후 금액을 입력한 달에는 입력값을 적용합니다. 비어 있는 달에는 입력한 실적 월의 평균 매출·변동비와 해당 월 정기결제·감가상각비를 적용합니다.</p>
