@@ -309,6 +309,9 @@ begin
   if auth.uid() is null then
     raise exception '로그인이 필요합니다';
   end if;
+  if not public.mfa_ok() or not public.is_current_session() then
+    raise exception '2단계 인증과 현재 기기 확인이 필요합니다' using errcode = '42501';
+  end if;
   if char_length(trim(coalesce(clinic, ''))) = 0 or char_length(trim(clinic)) > 100 then
     raise exception '상호를 확인해 주세요';
   end if;
@@ -612,7 +615,7 @@ returns void
 language plpgsql security definer set search_path = ''
 as $$
 begin
-  if auth.uid() is null or not public.is_approved() then
+  if auth.uid() is null or not public.is_approved() or not public.is_current_session() then
     raise exception '승인된 회원만 요청할 수 있습니다' using errcode = '42501';
   end if;
   if for_year is null or for_year < 2000 or for_year > 2100 then
@@ -1231,6 +1234,9 @@ begin
   end if;
   if not public.mfa_ok() then
     raise exception '2단계 인증을 먼저 해 주세요';
+  end if;
+  if not public.is_current_session() then
+    raise exception '다른 기기에서 로그인되어 이 기기에서는 탈퇴할 수 없습니다' using errcode = '42501';
   end if;
   perform public.partners_split(auth.uid());
   delete from auth.users where id = auth.uid();
