@@ -663,16 +663,22 @@ function resetPlanText(y){
   const amount=poolSchedule(y)[y]||0;
   return `${y}년 감가상각비 ${money(amount)} (1~12월 매월 약 ${money(Math.floor(amount/12))}) · ${y}년 말 잔액 ${money(numeric(data.depResets[y]?.book)-amount)}`;
 }
+// 자산을 사지 않은 달은 입력칸을 접어 둔다. 체크박스로 연 달만 기억(저장하지 않음).
+const assetOpen=new Set();
 function assetPanel(){
   const saved=assetList(year,month);
   const shown=saved.length?saved:[newAsset()];
+  const open=saved.length>0 || assetOpen.has(key(year,month));
   return `<section class="panel wide assets">
     <div class="panelhead"><div><div class="entry-panel-title"><h3>감가상각 자산 구입비용</h3><span class="entry-notice asset-notice">가구나 기기 등 당해연도 비용처리 하지 않고 계속 두고 쓰는 물품 구입비용</span></div>
+    <div class="highearner"><label class="checkline"><input type="checkbox" data-asset-open ${open?"checked":""}>이번달에 가구나 기기 등 50만원 이상의 물건을 구매하셨다면 체크해주세요</label></div>
+    <div class="assetfields" ${open?"":"hidden"}>
     <p class="hint">진료 장비·의료기기, 진료 의자·가구, 컴퓨터처럼 여러 해 동안 쓰는 물품은 산 해에 한꺼번에 비용으로 처리하지 않고, 쓰는 기간(내용연수)에 나눠 비용으로 반영합니다. 이것을 감가상각이라고 합니다.</p>
     <p class="hint">세법의 기본 방식인 <b>정률법</b>으로 계산합니다. 구입한 해에는 구입한 달부터 12월까지 개월 수만큼만(월할) 상각하고, 다음 해부터는 남은 금액에 상각률을 곱합니다. 내용연수 5년이면 해마다 남은 금액의 45.1%가 비용이 됩니다.</p>
     <p class="hint">구입금액은 카드 비용 또는 계좌이체 비용에도 그대로 입력해 두세요. 구입한 달 비용에서 같은 금액을 빼서 중복을 없애고, 감가상각비로 나눠 반영합니다.</p>
-    <p class="hint">기구·비품·의료기기는 기준내용연수 5년이며 4~6년 중 선택해 신고할 수 있습니다. 거래 단위별 100만 원 이하의 소액 자산은 산 해에 바로 비용처리할 수 있어 여기에 입력하지 않아도 됩니다. 정확한 처리는 세무 대리인과 확인하세요.</p></div>
-    <button class="soft add-entry" data-add-asset aria-label="감가상각 자산 추가">+</button></div>
+    <p class="hint">기구·비품·의료기기는 기준내용연수 5년이며 4~6년 중 선택해 신고할 수 있습니다. 거래 단위별 100만 원 이하의 소액 자산은 산 해에 바로 비용처리할 수 있어 여기에 입력하지 않아도 됩니다. 정확한 처리는 세무 대리인과 확인하세요.</p></div></div>
+    <button class="soft add-entry" data-add-asset aria-label="감가상각 자산 추가" ${open?"":"hidden"}>+</button></div>
+    <div class="assetfields" ${open?"":"hidden"}>
     ${shown.map((asset,i)=>`<div class="assetrow" data-asset="${i}">
       <input aria-label="자산 ${i+1} 이름" placeholder="자산명 (예: 진료 의자)" maxlength="80" value="${safe(asset.name??"")}" data-asset-field="name">
       <input aria-label="자산 ${i+1} 구입금액" inputmode="numeric" placeholder="구입금액 0원" value="${fmt(asset.amount??"")}" data-asset-field="amount">
@@ -681,6 +687,7 @@ function assetPanel(){
       <button class="soft delete-row" data-remove-asset="${i}" aria-label="자산 ${i+1} 삭제" ${saved.length?"":"disabled"}>삭제</button>
       <p class="hint asset-plan" aria-live="polite">${assetPlan(asset)}</p>
     </div>`).join("")}
+    </div>
     <div class="asset-summary" id="assetSummary" aria-live="polite">${assetSummary()}</div>
     <div id="resetArea">${resetBox()}</div>
     ${month!==1?`<p class="hint">${year===CARRY_YEAR?"2025년 이전에 산 자산이나 ":""}전년도 이전에 산 자산의 잔액은 <b>1월</b> 화면의 <b>감가상각 리셋</b>에서 입력합니다.</p>`:""}
@@ -1646,6 +1653,23 @@ view.addEventListener("input",event=>{
     save();
     refreshEntryTotals();
     document.querySelector("#assetSummary").innerHTML=assetSummary();
+  }
+  if(input.hasAttribute("data-asset-open")){
+    const k=key(year,month);
+    const values=data.entries[k];
+    if(!input.checked && values?.assets?.length){
+      if(!confirm(`${month}월에 입력한 감가상각 자산을 모두 삭제할까요?`)){ input.checked=true; return; }
+      delete values.assets;
+      assetOpen.delete(k);
+      save();
+      render();
+      view.querySelector("[data-asset-open]")?.focus({preventScroll:true});
+      return;
+    }
+    if(input.checked) assetOpen.add(k); else assetOpen.delete(k);
+    view.querySelectorAll(".assets .assetfields,[data-add-asset]").forEach(el=>{ el.hidden=!input.checked; });
+    if(input.checked) view.querySelector(".assets .assetrow input")?.focus();
+    return;
   }
   if(input.hasAttribute("data-payroll-high")){
     const values=data.entries[key(year,month)] ??= {};
