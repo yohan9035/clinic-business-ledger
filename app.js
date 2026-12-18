@@ -1110,6 +1110,37 @@ async function clearDepRequest(id){
   try { await adminCall("admin_clear_dep_request",{target:id}); adminCache.members=null; render(); }
   catch(error){ alert("처리하지 못했습니다. ("+error.message+")"); }
 }
+// ---------- 회원 목록 소득률 높음 표시 (입력 3개월 이상 회원) ----------
+const HIGH_RATE_RED=40, HIGH_RATE_ORANGE=30, HIGH_RATE_MIN_MONTHS=3;
+let highRateOnly=false, rateLoading=false;
+const rateMemo={key:null,map:new Map()};
+async function loadRatesQuietly(){
+  if(rateLoading || adminCache.analysis) return;
+  rateLoading=true;
+  try { adminCache.analysis=await adminCall("admin_all_ledgers") ?? []; } catch { adminCache.analysis=[]; }
+  rateLoading=false;
+  if(tab==="members" && !viewingMember) render();
+}
+// 회원별 소득률 (선택한 귀속연도, 입력한 달만 합산). 입력 3개월 미만이면 표시하지 않는다.
+function memberRate(m){
+  if(!adminCache.analysis) return null;
+  const memoKey=`${year}|${adminCache.analysis.length}`;
+  if(rateMemo.key!==memoKey){
+    rateMemo.map=new Map();
+    adminCache.analysis.forEach(a=>{
+      const t=summarizeMember(a.ledger,year,"entered",a.opened_on);
+      if(t && t.months>=HIGH_RATE_MIN_MONTHS && t.manualRate!==null) rateMemo.map.set(a.user_id,{rate:t.manualRate,months:t.months});
+    });
+    rateMemo.key=memoKey;
+  }
+  return rateMemo.map.get(m.joint_owner||m.user_id) || rateMemo.map.get(m.user_id) || null;
+}
+const highRateLevel=r=>!r?null:r.rate>=HIGH_RATE_RED?"red":r.rate>=HIGH_RATE_ORANGE?"orange":null;
+function highRateBadge(m){
+  const r=memberRate(m), level=highRateLevel(r);
+  if(!level) return "";
+  return `<br><span class="highrate ${level}" title="${year}년 입력 ${r.months}개월 기준 소득률 (소득 ÷ 매출)">소득률 높음 ${r.rate.toFixed(1)}%</span>`;
+}
 function memberRows(){
   const q=memberFilter.trim().toLowerCase();
   const all=adminCache.members||[];
@@ -1120,8 +1151,8 @@ function memberRows(){
     : managerFilter==="none" ? !m.manager_email
     : m.manager_email===managerFilter;
   const list=all.filter(m=>(memberStatusFilter==="all" || memberStatus(m)===memberStatusFilter) && byManager(m) &&
-    memberMatches(m,q)).sort((a,b)=>(b.dep_requested_at?1:0)-(a.dep_requested_at?1:0));
-  if(!list.length) return `<tr><td colspan="8" class="empty">${q||memberStatusFilter!=="all"||managerFilter!=="all"?"조건에 맞는 회원이 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
+    memberMatches(m,q) && (!highRateOnly || highRateLevel(memberRate(m)))).sort((a,b)=>(b.dep_requested_at?1:0)-(a.dep_requested_at?1:0));
+  if(!list.length) return `<tr><td colspan="8" class="empty">${q||memberStatusFilter!=="all"||managerFilter!=="all"||highRateOnly?"조건에 맞는 회원이 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
   const master=adminRole==="master";
   return list.map(m=>{
     const st=memberStatus(m);
@@ -1129,8 +1160,9 @@ function memberRows(){
       ? `<button class="primary small" data-review="approved" data-target="${m.user_id}">승인</button><button class="soft delete-row" data-review="rejected" data-target="${m.user_id}">반려</button>`
       : st==="approved" ? `<button class="soft delete-row" data-review="rejected" data-target="${m.user_id}">승인 취소</button>`
       : `<button class="primary small" data-review="approved" data-target="${m.user_id}">승인</button>`) : "";
-    return `<tr class="${st==="pending"?"pendingrow":""}${m.dep_requested_at?" depreqrow":""}">
-    <td>${depRequestCell(m)}${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name)} 원장`:(m.admin_role&&adminNameOf(m.email)?`<strong>${safe(adminNameOf(m.email))}</strong>`:`<span class="muted">정보 미제출</span><br><span class="muted small">${safe(m.email)}</span>`)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}${m.confirmed?"":'<br><span class="muted small">메일 미인증</span>'}</td>
+    const hr=highRateLevel(memberRate(m));
+    return `<tr class="${st==="pending"?"pendingrow":""}${m.dep_requested_at?" depreqrow":""}${hr?" highrate-"+hr:""}">
+    <td>${depRequestCell(m)}${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name)} 원장`:(m.admin_role&&adminNameOf(m.email)?`<strong>${safe(adminNameOf(m.email))}</strong>`:`<span class="muted">정보 미제출</span><br><span class="muted small">${safe(m.email)}</span>`)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}${m.confirmed?"":'<br><span class="muted small">메일 미인증</span>'}${highRateBadge(m)}</td>
     <td>${m.business_number?`${safe(m.business_number)}${jointCell(m,bizCount,master)}`:'<span class="muted">—</span>'}</td>
     <td>${openedCell(m)}</td>
     <td class="managercell">${managerCell(m)}</td>
@@ -1181,6 +1213,7 @@ function usagePage(){
 function membersPage(){
   if(!adminCache.members){ loadAdmin("members"); return heading("회원 목록","회원 목록을 불러오는 중입니다…"); }
   updatePendingBadge();
+  if(!adminCache.analysis) loadRatesQuietly();
   const all=adminCache.members;
   const count=key=>key==="all"?all.length:all.filter(m=>memberStatus(m)===key).length;
   const chips=["all","pending","approved","rejected","none"].map(k=>`<button class="chip" data-member-filter="${k}" aria-pressed="${memberStatusFilter===k}">${k==="all"?"전체":statusName[k]} ${count(k)}</button>`).join("");
@@ -1194,10 +1227,13 @@ function membersPage(){
     ${managers.filter(e=>e!==myEmail()).map(e=>`<option value="${safe(e)}" ${managerFilter===e?"selected":""}>${safe(all.find(m=>m.manager_email===e)?.manager_name||e)} (${all.filter(m=>m.manager_email===e).length}명)</option>`).join("")}
   </select></label>`;
   const depCount=all.filter(m=>m.dep_requested_at).length;
+  const highCount=adminCache.analysis?all.filter(m=>highRateLevel(memberRate(m))).length:null;
+  const highChip=highCount===null?`<span class="muted small">소득률 계산 중…</span>`:`<button class="chip highratechip" data-high-rate aria-pressed="${highRateOnly}">소득률 높음 ${highCount}</button>`;
   return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명${depCount?` · <b class="depreqcount">감가상각 입력 요청 ${depCount}명</b>`:""}`,'<button class="soft" data-refresh="members">새로고침</button>')+
-    `<section class="panel"><div class="memberfilters"><div class="chips">${chips}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="상호, 원장 이름" value="${safe(memberFilter)}"></label></div>
+    `<section class="panel"><div class="memberfilters"><div class="chips">${chips}${highChip}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="상호, 원장 이름" value="${safe(memberFilter)}"></label></div>
     <div class="scroll"><table class="admintable membertable"><thead><tr><th>상호 · 원장</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
     <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로 볼 수 있습니다. 내가 담당하는 회원은 <b>편집</b> 버튼으로 감가상각 리셋(전년도 말 감가상각 잔액)을 입력할 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
+    <p class="hint"><span class="highrate red">소득률 높음</span> 빨간색은 소득률 ${HIGH_RATE_RED}% 이상, <span class="highrate orange">소득률 높음</span> 주황색은 ${HIGH_RATE_ORANGE}% 이상 ${HIGH_RATE_RED}% 미만입니다. 오른쪽 위 귀속연도(${year}년)에 ${HIGH_RATE_MIN_MONTHS}개월 이상 입력한 회원만, 입력한 달의 매출·비용으로 계산합니다 (소득 ÷ 매출, 소득률 분석과 같은 계산식). 소득률을 계산하려고 회원 가계부를 불러오므로 관리 기록에 '소득률 분석 열람'이 남습니다.</p>
     <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">같은 사업자번호</span> 표시가 붙습니다. 공동명의 원장님이라면 마스터가 <b>공동명의 연결</b>로 두 계정이 장부 하나를 함께 쓰게 할 수 있습니다 (2명까지, 한 번에 한 분만 로그인). 소득률 분석과 통계에는 사업장 1개로 나옵니다.</p></section>`;
 }
 async function reviewMember(target,decision){
@@ -1258,7 +1294,9 @@ function summarizeMember(raw,y,basis,opened=null){
     const total=basis==="projection"
       ? {sales:ledger.projection.sales,cost:ledger.projection.cost,income:ledger.projection.income}
       : annual(ledger.rows);
-    return {...total,months:ledger.rows.filter(r=>r.hasManual).length,rate:total.sales>0?100*total.income/total.sales:null};
+    const manual=annual(ledger.rows.filter(r=>r.hasManual));
+    return {...total,months:ledger.rows.filter(r=>r.hasManual).length,rate:total.sales>0?100*total.income/total.sales:null,
+      manualRate:manual.sales>0?100*manual.income/manual.sales:null};
   } catch { return null; }
   finally { data=saved; joint=savedJoint; openedOverride=undefined; }
 }
@@ -1507,7 +1545,7 @@ document.addEventListener("click",event=>{
     if(adminTabs.includes(tab)) adminCache[tab]=null;
     render();window.scrollTo(0,0);
   }
-  if(button.dataset.refresh){ adminCache[button.dataset.refresh]=null; if(button.dataset.refresh==="members") adminCache.managers=null; render(); }
+  if(button.dataset.refresh){ adminCache[button.dataset.refresh]=null; if(button.dataset.refresh==="members"){ adminCache.managers=null; adminCache.analysis=null; } render(); }
   if(button.dataset.viewMember) openMember(button.dataset.viewMember,button.dataset.email,true);
   if(button.dataset.editMember) openMember(button.dataset.editMember,button.dataset.email,false);
   if(button.dataset.editDep) openMember(button.dataset.editDep,button.dataset.email,false,true);
@@ -1524,6 +1562,7 @@ document.addEventListener("click",event=>{
   if(button.dataset.jointShare){ changeJointShare(button.dataset.jointShare); return; }
   if(button.dataset.jointUnlink){ unlinkJoint(button.dataset.jointUnlink); return; }
   if(button.hasAttribute("data-share-hide")){ try { localStorage.setItem(SHARE_HIDE_KEY,"1"); } catch {} document.querySelector("#shareCard")?.remove(); return; }
+  if(button.hasAttribute("data-high-rate")){ highRateOnly=!highRateOnly; render(); return; }
   if(button.dataset.memberFilter){ memberStatusFilter=button.dataset.memberFilter; render(); }
   if(button.dataset.statTenure!=null){ analysisState.tenure=analysisState.tenure===button.dataset.statTenure?"all":button.dataset.statTenure; render(); }
   if(button.dataset.addEntry) addEntrySlot(button.dataset.addEntry);
@@ -2547,7 +2586,7 @@ function leaveApp(){
   adminCache.members = adminCache.analysis = adminCache.admins = adminCache.managers = adminCache.logs = adminCache.usage = null;
   analysisMemo.key = null;
   memberFilter = "";
-  memberStatusFilter = "all";
+  memberStatusFilter = "all"; highRateOnly = false;
   managerFilter = "all";
   try { sessionStorage.removeItem(adminFlag); } catch {}
   document.body.classList.remove("admin-mode","role-master","viewing-member","gated");
