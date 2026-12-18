@@ -605,7 +605,7 @@ function showCostDetails(m){
 function entryPanel(type){
   const schema=types[type];
   const count=entryCount(year,month,type);
-  const notice={card:"사대보험료 카드결제 되었다면 총결제금액을 빼주세요.",transfer:"사대보험료는 입력하지 마세요."}[type];
+  const notice={card:"사대보험료 카드결제 되었다면 총결제금액을 빼주세요.",transfer:"사대보험료는 입력하지 마세요. 감가상각에 등록한 비용(기기나 가구 등 자산 구입비용)도 계좌이체로 출금했다면 입력해 주세요."}[type];
   return `<section class="panel ${type==="transfer"?"wide":""}">
     <div class="panelhead"><div><div class="entry-panel-title"><h3>${schema.title}</h3>${notice?`<span class="entry-notice">${notice}</span>`:""}</div>
     ${type==="transfer"?'<p class="hint">정기결제는 입력한 항목과 금액을 이후 달과 다음 해에 이어서 반영합니다. 해지한 달까지 반영됩니다. 삭제는 선택한 달의 행만 비웁니다.</p><p class="hint">노란우산공제 납입액은 계좌이체 비용에 입력하지 마세요. 소득세 예측 → 노란우산공제 → 연간 부금 납입액에 해당 연도 총 납입액을 입력하세요.</p>':""}</div>
