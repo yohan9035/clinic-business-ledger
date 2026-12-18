@@ -765,7 +765,11 @@ function taxOutput(){
   const totalIncome=result.income;
   const myShare=joint?shareOf(joint.myShare):1;
   const businessIncome=Math.round(totalIncome*myShare);
-  const adjusted=businessIncome+numeric(settings.other);
+  const incomeBeforeLoss=businessIncome+numeric(settings.other);
+  // 이월결손금은 소득공제 전에 종합소득금액에서 먼저 뺌 (노란우산 한도는 결손금 차감 전 사업소득 기준)
+  const lossInput=numeric(settings.loss);
+  const lossApplied=Math.min(lossInput,Math.max(0,incomeBeforeLoss));
+  const adjusted=incomeBeforeLoss-lossApplied;
   const umbrella=umbrellaDeduction(businessIncome,numeric(settings.umbrella),year);
   const extraDeduction=itemTotal(settings,"deduction");
   const credit=itemTotal(settings,"credit");
@@ -786,6 +790,9 @@ function taxOutput(){
       ${line("사업 소득률",rate(result.sales,totalIncome))}
       ${joint?line(`내 몫 사업소득 (손익분배비율 ${Number(joint.myShare)}%)`,money(businessIncome),"total"):""}
       ${numeric(settings.other)?line("다른 종합소득금액",money(numeric(settings.other))):""}
+      ${lossInput?line("이월결손금 공제",money(lossApplied)):""}
+      ${lossInput?line("종합소득금액 (결손금 차감 후)",money(adjusted),"total"):""}
+      ${lossInput>lossApplied?line("다음 해로 넘어갈 이월결손금",money(lossInput-lossApplied)):""}
     </div></section>
     <section class="tax-result-group"><h3>소득공제</h3><div class="result">
       ${year>=2017?line("노란우산 적용 소득공제",money(umbrella.applied)):""}
@@ -935,8 +942,9 @@ function taxPage(){
     <label>예측 방식<select data-tax="mode"><option value="average">미입력 월에 평균 적용 (연말 소득률 예상)</option><option value="entered" ${s.mode==="entered"?"selected":""}>입력한 금액으로 계산 (현재 시점에서 계산)</option></select></label>
     ${carryField}<label>실적 기준월<select data-tax="cutoff" ${s.mode==="entered"?"disabled":""}><option value="">최근 입력월 (자동)</option>${[0,...months].map(m=>`<option value="${m}" ${s.cutoff===String(m)?"selected":""}>${m?m+"월까지":"실적 없음"}</option>`).join("")}</select></label>
     <p class="hint">기준월 이후 금액을 입력한 달에는 입력값을 적용합니다. 비어 있는 달에는 입력한 실적 월의 평균 매출·변동비와 해당 월 정기결제·감가상각비를 적용합니다.</p>
-    ${input("other","합산할 다른 종합소득금액")}<fieldset class="taxitems"><legend>노란우산공제</legend>
-    ${year>=2017?input("umbrella","연간 부금 납입액")+'<p class="hint">장부의 예상 병·의원 사업소득으로 한도를 정합니다. 다른 사업소득 합산, 부동산임대업 또는 종전 가입 규정이 적용되면 직접 산정한 공제액을 아래 항목으로 입력하세요.</p>':'<p class="hint">2016년 귀속분은 적용 공제액을 아래 항목에 직접 입력하세요.</p>'}</fieldset>
+    ${input("other","합산할 다른 종합소득금액")}${input("loss","이월결손금 (올해 공제할 수 있는 잔액)")}
+    <p class="hint">이전 연도 사업에서 생긴 결손금 중 아직 공제받지 않은 잔액을 합계로 입력하세요. 2020년 이후 발생분은 15년, 2009~2019년 발생분은 10년 안에 공제됩니다. 소득공제보다 먼저 빼며, 추가 소득공제에 중복 입력하지 마세요.</p><fieldset class="taxitems"><legend>노란우산공제</legend>
+    ${year>=2017?input("umbrella","연간 부금 납입액")+'<p class="hint">장부의 예상 병·의원 사업소득(이월결손금 차감 전)으로 한도를 정합니다. 다른 사업소득 합산, 부동산임대업 또는 종전 가입 규정이 적용되면 직접 산정한 공제액을 아래 항목으로 입력하세요.</p>':'<p class="hint">2016년 귀속분은 적용 공제액을 아래 항목에 직접 입력하세요.</p>'}</fieldset>
     <p class="hint">직접 추가하는 항목에는 공제 요건과 한도를 적용한 금액을 입력하세요. 자동 반영된 원장 국민연금은 중복 입력하지 마세요.</p>
     ${extraFields(s,"deduction","추가 소득공제")}${extraFields(s,"credit","국세 세액공제·감면")}${input("paid","기납부세액 합계 (국세·지방세)")}
     </div></section><section class="panel"><h2>연말 예상 세액</h2><div id="taxResult" aria-live="polite">${taxOutput()}</div>
