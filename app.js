@@ -201,11 +201,14 @@ function employerInsurance(payroll,m){
 function insuranceTotal(parts){
   return Object.values(parts).reduce((sum,amount)=>sum+amount,0);
 }
+// 사업주 경비 = 세전 급여총합계 + 사업주 부담 4대보험(국민연금·건강·장기요양·고용·산재).
+// 예전에 급여총합계 없이 차인지급액만 넣은 달은 그 금액을 급여로 대신 씁니다.
 function payrollAmounts(payroll,m){
-  const net=numeric(payroll.net);
+  const gross=numeric(payroll.gross);
+  const wages=gross || numeric(payroll.net);
   const parts=employerInsurance(payroll,m);
   const estimate=insuranceTotal(parts);
-  return {estimate,parts,cost:net+estimate};
+  return {wages,estimate,parts,cost:wages+estimate};
 }
 function payrollBreakdown(payroll){
   const result=payrollAmounts(payroll,month);
@@ -221,7 +224,8 @@ function payrollBreakdown(payroll){
     <div><dt>사업주 부담 건강보험·장기요양</dt><dd>${money(p.health+p.care)}</dd></div>
     <div><dt>사업주 부담 고용보험·산재보험</dt><dd>${money(p.employment+p.accident)}</dd></div>
     <div><dt>직원분 사업주 부담 보험료 추정액 합계</dt><dd>${money(result.estimate)}</dd></div>
-    <div><dt>월 비용 반영액 (차인지급액 + 보험료 추정액)</dt><dd>${money(result.cost)}</dd></div>
+    <div><dt>세전 급여총합계</dt><dd>${money(result.wages)}</dd></div>
+    <div><dt>월 비용 반영액 (세전 급여총합계 + 사업주 부담 보험료)</dt><dd>${money(result.cost)}</dd></div>
   </dl>${note}`;
 }
 // 2026년 건강보험 보수월액 하한·상한 (보건복지부 고시, 2026년 1월분부터)
@@ -337,7 +341,7 @@ function copyPreviousPayroll(){
 function clearPayroll(){
   const values=data.entries[key(year,month)];
   if(!values?.payroll) return;
-  if(!confirm(`${month}월 인건비(급여총합계, 차인지급액)를 삭제할까요?`)) return;
+  if(!confirm(`${month}월 인건비를 삭제할까요?`)) return;
   delete values.payroll;
   save();
   render();
@@ -349,13 +353,13 @@ function payrollPanel(ledger){
   const prev=previousMonth(year,month);
   const prevPayroll=payrollFor(prev.y,prev.m);
   const hasPrev=Boolean(prevPayroll.gross || prevPayroll.net);
-  const copyButton=`<button class="soft copy-prev" data-copy-payroll ${hasPrev?"":"disabled"} title="${hasPrev?`${prev.y}년 ${prev.m}월 급여총합계 ${money(numeric(prevPayroll.gross))}, 차인지급액 ${money(numeric(prevPayroll.net))}`:`${prev.y}년 ${prev.m}월에 입력된 인건비가 없습니다`}">전월 동일</button>`;
+  const copyButton=`<button class="soft copy-prev" data-copy-payroll ${hasPrev?"":"disabled"} title="${hasPrev?`${prev.y}년 ${prev.m}월 급여총합계 ${money(numeric(prevPayroll.gross||prevPayroll.net))}`:`${prev.y}년 ${prev.m}월에 입력된 인건비가 없습니다`}">전월 동일</button>`;
   const hasPayroll=Boolean(payroll.gross || payroll.net);
   const clearButton=`<button class="soft delete-row copy-prev" data-clear-payroll ${hasPayroll?"":"disabled"} aria-label="${month}월 인건비 삭제">삭제</button>`;
   return `<section class="panel wide payroll"><div class="panelhead"><div><div class="entry-panel-title"><h3>인건비와 사대보험</h3>${copyButton}${clearButton}</div>
-    <p class="hint">급여대장에 있는 전체 직원의 급여총합계와 차인지급액을 입력하세요. 급여총합계로 사업주 부담 보험료를 추정하고, 차인지급액과 합산해 선택한 달의 비용에 반영합니다.</p></div></div>
+    <p class="hint">급여대장에 있는 전체 직원의 <b>급여총합계(세전)</b>를 입력하세요. 사업주 경비는 <b>세전 급여총합계 + 사업주가 부담하는 4대보험료</b>(국민연금·건강보험·장기요양·고용보험·산재보험)로 계산해 선택한 달의 비용에 반영합니다.</p></div></div>
     <div class="payroll-fields taxfields">
-      ${input("gross","급여총합계 (세전)")}${input("net","차인지급액 (직원 실수령 합계)")}
+      ${input("gross","급여총합계 (세전)")}
     </div>
     <div class="highearner">
       <label class="checkline"><input type="checkbox" data-payroll-high ${payroll.highOn==="1"?"checked":""}>월급여가 ${pensionCap(month)/10000}만원을 넘는 직원이 있다면 체크해주세요</label>
@@ -366,7 +370,7 @@ function payrollPanel(ledger){
       </div>
     </div>
     <div id="payrollResult" aria-live="polite">${payrollBreakdown(payroll)}</div>
-    <p class="hint">직원 부담 보험료와 급여 원천세는 차인지급액 기준 월 비용에 포함되지 않습니다. 2026년 상시근로자 150인 미만 보건업 기준을 급여총합계에 일괄 적용했습니다. 직원별 가입 여부, 비과세 보수, 하한과 지원금에 따라 실제 고지액은 달라집니다.</p>
+    <p class="hint">직원 부담 보험료와 급여 원천세는 세전 급여에서 떼어 대신 내는 돈이라 세전 급여총합계에 이미 들어 있으므로 따로 더하지 않습니다. 2026년 상시근로자 150인 미만 보건업 기준을 급여총합계에 일괄 적용했습니다. 직원별 가입 여부, 비과세 보수, 하한과 지원금에 따라 실제 고지액은 달라집니다.</p>
     <div class="owner-insurance"><h4>원장 본인분 보험료 추정</h4>
       <div id="ownerResult" aria-live="polite">${ownerBreakdown(ledger)}</div>
       <p class="hint">연간 사업소득을 12개월로 나눠 2026년 기준 국민연금, 건강보험과 장기요양을 추정합니다. 건강보험 실제 고지액은 신고소득 적용 시점과 최저 보수 기준 등에 따라 달라집니다. 건강보험·장기요양은 해당 월 비용에, 국민연금은 연간 소득공제에 반영됩니다. 기존에 직접 입력한 같은 보험료가 있다면 중복 반영 여부를 확인하세요.</p>
@@ -508,8 +512,9 @@ function baseSummary(y,m){
     if(amount) costItems.push({type,name,amount});
   };
   const payroll=payrollFor(y,m);
-  addCost("직원 인건비","차인지급액",numeric(payroll.net));
-  addCost("직원 인건비","사업주 부담 보험료 추정액",payrollAmounts(payroll,m).estimate);
+  const payrollCost=payrollAmounts(payroll,m);
+  addCost("직원 인건비","세전 급여총합계",payrollCost.wages);
+  addCost("직원 인건비","사업주 부담 보험료 추정액",payrollCost.estimate);
   let recurringTotal = 0;
   let hasManual = false;
   for (const [type,{title,label}] of Object.entries(types)){
