@@ -805,20 +805,52 @@ function shareCard(){
   let months = 0;
   try { months = yearLedger(year).rows.filter(r=>r.hasManual).length; } catch {}
   if(months < 2) return "";
-  return `<section class="sharecard" id="shareCard"><div><strong>택스차트가 도움이 되셨나요?</strong><p>동료 원장님께도 알려주세요.</p></div>
-    <div class="sharebtns"><button class="primary" type="button" data-share>알려주기</button><button class="linkbtn" type="button" data-share-hide>닫기 (다시 보지 않기)</button></div></section>`;
+  return `<section class="sharecard" id="shareCard"><span class="shareicon">${SHARE_ICON}</span><div class="sharecopy"><strong>택스차트가 도움이 되셨나요?</strong><p>주변 동료 원장님께도 알려 주세요. 링크만 전달돼요.</p></div>
+    <div class="sharebtns"><button class="primary" type="button" data-share>동료 원장님께 알려주기</button><button class="linkbtn" type="button" data-share-hide>닫기 (다시 보지 않기)</button></div></section>`;
 }
-async function shareTaxchart(){
-  const text = `${SHARE_TEXT}\n${SHARE_URL}`;
-  if(navigator.share){
-    try { await navigator.share({title:"택스차트", text:SHARE_TEXT, url:SHARE_URL}); return; }
-    catch(error){ if(error?.name === "AbortError") return; }
+const SHARE_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>`;
+function shareDialogHtml(){
+  const canShare = typeof navigator.share === "function";
+  return `<form method="dialog" class="sharehead"><span class="shareicon">${SHARE_ICON}</span><div><h2 id="shareTitle">동료 원장님께 알려주기</h2><p>아래 소개 문구와 주소를 카카오톡·문자로 보내 주세요.</p></div><button class="shareclose" aria-label="닫기">×</button></form>
+    <div class="sharepreview" aria-label="보내질 메시지 미리보기"><p class="sharebubble">${SHARE_TEXT}</p>
+      <div class="sharelinkcard"><img src="assets/taxdoctor-logo.jpg" alt="" width="40" height="39"><div><strong>택스차트</strong><span>기록하면 세금이 보이는 차트 · taxchart.kr</span></div></div></div>
+    <div class="shareactions">${canShare?`<button class="primary sharebig" type="button" data-share-native>${SHARE_ICON}카카오톡·문자로 보내기</button>`:""}
+      <button class="${canShare?"soft":"primary sharebig"}" type="button" data-share-copy="all">소개 문구 + 주소 복사</button>
+      <button class="soft" type="button" data-share-copy="url">주소만 복사</button></div>
+    <p class="sharemsg" id="shareMsg" role="status"></p>
+    <p class="sharenote">🔒 원장님의 장부 금액이나 개인정보는 전혀 담기지 않아요.</p>`;
+}
+function shareTaxchart(){
+  let d = document.querySelector("#shareDialog");
+  if(!d){
+    d = document.createElement("dialog");
+    d.id = "shareDialog"; d.className = "sharedialog"; d.setAttribute("aria-labelledby","shareTitle");
+    document.body.append(d);
+    d.addEventListener("click", shareDialogClick);
   }
-  try {
-    await navigator.clipboard.writeText(text);
-    alert("소개 문구와 주소를 복사했습니다.\n카카오톡이나 문자 대화창에 붙여넣어 보내 주세요.\n\n" + text);
-  } catch {
-    prompt("아래 내용을 복사해 카카오톡이나 문자로 보내 주세요.", text);
+  d.innerHTML = shareDialogHtml();
+  if(!d.open) d.showModal();
+}
+async function shareDialogClick(event){
+  const d = event.currentTarget;
+  if(event.target === d){ d.close(); return; } // 바깥(배경) 클릭 시 닫기
+  const button = event.target.closest("button");
+  if(!button) return;
+  const msg = d.querySelector("#shareMsg");
+  if(button.hasAttribute("data-share-native")){
+    try { await navigator.share({title:"택스차트", text:SHARE_TEXT, url:SHARE_URL}); d.close(); }
+    catch(error){ if(error?.name !== "AbortError"){ msg.textContent = "공유 창을 열 수 없어요. 아래 복사 버튼을 이용해 주세요."; msg.className = "sharemsg warn"; } }
+    return;
+  }
+  if(button.dataset.shareCopy){
+    const text = button.dataset.shareCopy === "url" ? SHARE_URL : `${SHARE_TEXT}\n${SHARE_URL}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      msg.textContent = "✓ 복사했어요. 카카오톡이나 문자 대화창에 붙여넣기 해 주세요.";
+      msg.className = "sharemsg ok";
+    } catch {
+      prompt("아래 내용을 복사해 카카오톡이나 문자로 보내 주세요.", text);
+    }
   }
 }
 // ---------- 담당자에게 감가상각 잔액 입력 요청 (문구 복사 + 카카오톡 채널) ----------
