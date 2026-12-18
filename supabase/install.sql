@@ -91,6 +91,11 @@ begin
   if auth.uid() is null or sid is null then
     raise exception '로그인이 필요합니다';
   end if;
+  -- OTP를 등록한 계정은 OTP까지 통과해야 이 기기로 등록 (비밀번호만으로는 다른 기기를 끊을 수 없음)
+  -- OTP를 등록하지 않은 계정은 예전처럼 비밀번호 로그인만으로 등록
+  if not public.mfa_ok() then
+    raise exception '2단계 인증(구글 OTP)을 먼저 해 주세요' using errcode = '42501', hint = 'mfa_required';
+  end if;
   -- 공동명의: 상대 원장이 최근 3분 안에 사용 중이면 로그인을 막습니다 (한 번에 한 분만)
   select coalesce(nullif(op.owner_name, ''), '공동명의') into partner_name
     from public.partners me

@@ -2318,7 +2318,11 @@ async function currentUser(){
   return data.user;
 }
 // 회원 메뉴의 '2단계 인증' (선택 사항)
-async function openOtpDialog(){
+async function openOtpDialog(recommend=false){
+  // 권유 모드: OTP를 아직 등록하지 않은 회원에게만 띄움 (확인할 수 없으면 띄우지 않음)
+  if(recommend){
+    try { if(await hasOtp()) return; } catch { return; }
+  }
   let dialog = document.querySelector("#otpDialog");
   if(!dialog){
     dialog = document.createElement("dialog");
@@ -2341,8 +2345,8 @@ async function openOtpDialog(){
         `${adminRole?"":'<button type="button" class="linkbtn otpoff" data-otp="off">2단계 인증 끄기</button>'}<button type="button" class="primary" data-otp="close">확인</button>`);
       return;
     }
-    dialog.innerHTML = otpShell(title,"구글 OTP · 선택 사항",
-      `<div class="otpstatus"><span class="otpdot"></span><div><strong>사용 안 함</strong><span>지금은 비밀번호만으로 로그인합니다.</span></div></div>
+    dialog.innerHTML = otpShell(recommend?"2단계 인증을 켜 두세요":title,recommend?"구글 OTP · 권장":"구글 OTP · 선택 사항",
+      `<div class="otpstatus"><span class="otpdot"></span><div><strong>사용 안 함</strong><span>${recommend?"지금은 비밀번호만 알면 누구나 장부를 볼 수 있습니다.":"지금은 비밀번호만으로 로그인합니다."}</span></div></div>
       <ul class="otpbenefits">
         <li>비밀번호가 새어 나가도 <b>내 휴대폰 없이는</b> 로그인할 수 없어요.</li>
         <li>매출·비용 같은 장부 정보를 한 번 더 지켜 줍니다.</li>
@@ -2480,6 +2484,19 @@ async function loadLedger(account){
   tab = "entry";
   render();
   if(!dirty) setStatus("클라우드에 저장됨");
+  recommendOtp(account);
+}
+// OTP를 등록하지 않은 회원에게 로그인 후 등록을 권함 (같은 기기에서 7일에 한 번)
+async function recommendOtp(account){
+  const nudgeKey = "taxchart-otp-nudge-" + account.id;
+  try {
+    const last = +localStorage.getItem(nudgeKey) || 0;
+    if(Date.now() - last < 7*24*60*60*1000) return;
+  } catch { return; }
+  await new Promise(r=>setTimeout(r,1200));
+  if(user?.id !== account.id || document.querySelector("dialog[open]")) return;
+  try { localStorage.setItem(nudgeKey, String(Date.now())); } catch {}
+  openOtpDialog(true);
 }
 let signedOutNotice = "";
 let signedOutError = "";
@@ -2564,11 +2581,15 @@ async function withdrawAccount(){
 // ---------- 비밀번호 변경 ----------
 const pwDialog = document.querySelector("#pwDialog");
 const pwMessage = (text,ok=false)=>{ const box=document.querySelector("#pwMessage"); box.textContent=text; box.classList.toggle("ok",ok); };
-document.querySelector("#changePassword").addEventListener("click",()=>{
+const pwOtpRow = document.querySelector("#pwOtpRow");
+document.querySelector("#changePassword").addEventListener("click",async()=>{
   document.querySelector("#pwForm").reset();
   pwMessage("");
+  pwOtpRow.hidden = true;
   pwDialog.showModal();
   document.querySelector("#pwCurrent").focus();
+  // OTP를 쓰는 계정은 비밀번호 확인 뒤 OTP도 다시 확인해야 이 기기를 현재 기기로 유지할 수 있음
+  try { pwOtpRow.hidden = !(await hasOtp()); } catch {}
 });
 document.querySelector("#pwCancel").addEventListener("click",()=>pwDialog.close());
 document.querySelector("#pwForm").addEventListener("submit",async event=>{
@@ -2580,13 +2601,23 @@ document.querySelector("#pwForm").addEventListener("submit",async event=>{
   if(next.length<8 || !(/[A-Za-z]/.test(next) && /\d/.test(next))) return pwMessage("새 비밀번호는 영문과 숫자를 섞어 8자 이상이어야 합니다.");
   if(next!==again) return pwMessage("새 비밀번호와 확인이 서로 다릅니다.");
   if(next===current) return pwMessage("현재 비밀번호와 다른 비밀번호를 입력해 주세요.");
+  const otpCode=document.querySelector("#pwOtp").value.replace(/\D/g,"");
   const button=document.querySelector("#pwSubmit");
   button.disabled=true;
   pwMessage("확인하는 중…",true);
   try {
+    // OTP를 쓰는 계정인지 다시 로그인하기 전에 확인 (다시 로그인하면 OTP 확인 전 단계로 돌아감)
+    const needOtp = !pwOtpRow.hidden || await hasOtp();
+    if(needOtp && !/^\d{6}$/.test(otpCode)){
+      pwOtpRow.hidden = false;
+      document.querySelector("#pwOtp").focus();
+      throw new Error("구글 OTP 앱의 6자리 숫자를 입력해 주세요.");
+    }
     // 현재 비밀번호 확인 (다시 로그인) 후 이 기기를 현재 기기로 다시 등록
     const {error:signError}=await db.auth.signInWithPassword({email:user.email,password:current,options:{captchaToken:await captchaToken("pwCaptcha")}});
     if(signError) throw new Error(/invalid login/i.test(signError.message)?"현재 비밀번호가 맞지 않습니다.":signError.message);
+    // 다시 로그인하면 OTP 확인 전 단계가 되므로, OTP를 쓰는 계정은 여기서 OTP까지 확인
+    if(needOtp) await verifyOtp(otpCode);
     await claimSession();
     const {error}=await db.auth.updateUser({password:next});
     if(error) throw error;
