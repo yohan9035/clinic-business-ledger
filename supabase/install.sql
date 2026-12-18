@@ -657,7 +657,17 @@ grant execute on function public.admin_clear_dep_request(uuid) to authenticated;
 
 -- ========== 새 가입 신청 알림 메일 (마스터에게) ==========
 -- Resend API 키는 Supabase Vault에 'resend_api_key' 이름으로 넣어 두어야 보냅니다. 키가 없으면 조용히 건너뜁니다.
+-- pg_net은 public이 아닌 extensions 스키마에 둡니다 (Security Advisor: extension_in_public).
+-- pg_net은 스키마를 옮길 수 없는 확장이라, 예전 설치로 public에 있으면 지우고 다시 설치합니다.
+-- (보내는 중이던 알림 요청 대기열만 사라지고, net.http_post를 부르는 함수는 그대로 동작합니다.)
 do $$ begin
+  create schema if not exists extensions;
+  if exists (
+    select 1 from pg_extension e join pg_namespace n on n.oid = e.extnamespace
+    where e.extname = 'pg_net' and n.nspname <> 'extensions'
+  ) then
+    drop extension pg_net;
+  end if;
   create extension if not exists pg_net schema extensions;
 exception when others then
   raise notice 'pg_net 확장을 켤 수 없어 알림 메일을 보내지 않습니다: %', sqlerrm;
