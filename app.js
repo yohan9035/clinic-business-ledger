@@ -681,7 +681,7 @@ function assetPanel(){
     <div class="assetfields" ${open?"":"hidden"}>
     ${shown.map((asset,i)=>`<div class="assetrow" data-asset="${i}">
       <input aria-label="자산 ${i+1} 이름" placeholder="자산명 (예: 진료 의자)" maxlength="80" value="${safe(asset.name??"")}" data-asset-field="name">
-      <input aria-label="자산 ${i+1} 구입금액" inputmode="numeric" placeholder="구입금액 0원" value="${fmt(asset.amount??"")}" data-asset-field="amount">
+      <div class="asset-amount"><input aria-label="자산 ${i+1} 구입금액" aria-describedby="assetAmountNote${i}" inputmode="numeric" placeholder="구입금액 0원" value="${fmt(asset.amount??"")}" data-asset-field="amount"><p class="asset-amount-note" id="assetAmountNote${i}">기존에 카드나 이체로 입력한 금액을 차감하지 마세요. 자동으로 차감됩니다.</p></div>
       <select aria-label="자산 ${i+1} 결제수단" data-asset-field="method">${Object.entries(assetMethods).map(([v,t])=>`<option value="${v}" ${asset.method===v?"selected":""}>${t}</option>`).join("")}</select>
       <select aria-label="자산 ${i+1} 내용연수" data-asset-field="life">${[4,5,6].map(n=>`<option value="${n}" ${String(asset.life??5)===String(n)?"selected":""}>내용연수 ${n}년</option>`).join("")}</select>
       <button class="soft delete-row" data-remove-asset="${i}" aria-label="자산 ${i+1} 삭제" ${saved.length?"":"disabled"}>삭제</button>

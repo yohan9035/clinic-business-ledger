@@ -118,3 +118,5 @@ tr.depreqrow td{background:#fffcf2}.depreqcount{color:#8a5a00}
 .otpsteps .otpwarn{display:block;color:#a03932;font-size:12.5px}
 .assetfields[hidden],.add-entry[hidden]{display:none}
 .assets .highearner{margin:10px 0 4px}
+.asset-amount{min-width:0}.assetrow{align-items:start}
+.asset-amount-note{margin:4px 0 0;font-size:12px;line-height:1.4;color:#c0392b;font-weight:600}
