@@ -602,6 +602,13 @@ function showCostDetails(m){
   dialog.innerHTML=costDetailContent(year,m,yearLedger(year).rows[m-1]);
   dialog.showModal();
 }
+// 계좌이체는 정기결제 행을 위로 모아 보여 준다. 저장 위치(slot)는 그대로 두고 화면 순서만 바꾼다.
+function slotOrder(type,count){
+  const slots=Array.from({length:count},(_,i)=>i);
+  if(type!=="transfer") return slots;
+  const scheduled=slots.filter(i=>recurring(year,month,i));
+  return [...scheduled,...slots.filter(i=>!scheduled.includes(i))];
+}
 function entryPanel(type){
   const schema=types[type];
   const count=entryCount(year,month,type);
@@ -610,11 +617,12 @@ function entryPanel(type){
     <div class="panelhead"><div><div class="entry-panel-title"><h3>${schema.title}</h3>${notice?`<span class="entry-notice">${notice}</span>`:""}</div>
     ${type==="transfer"?'<p class="hint">정기결제는 입력한 항목과 금액을 이후 달과 다음 해에 이어서 반영합니다. 해지한 달까지 반영됩니다. 삭제는 선택한 달의 행만 비웁니다.</p><p class="hint">노란우산공제 납입액은 계좌이체 비용에 입력하지 마세요. 소득세 예측 → 노란우산공제 → 연간 부금 납입액에 해당 연도 총 납입액을 입력하세요.</p>':""}</div>
     <button class="soft add-entry" data-add-entry="${type}" aria-label="${schema.title} 칸 추가">+</button></div>
-    ${Array.from({length:count},(_,i)=>{
+    ${slotOrder(type,count).map((i,pos,order)=>{
     const row=field(year,month,type,i);
     const rule=type==="transfer" && recurring(year,month,i);
     const ending=rule && rule.end===stamp(year,month);
-    return `<div class="entryrow ${type}" data-type="${type}" data-slot="${i}">
+    const groupEnd=rule && order[pos+1]!=null && !recurring(year,month,order[pos+1]);
+    return `<div class="entryrow ${type}${rule?" recurring":""}${groupEnd?" recurring-last":""}" data-type="${type}" data-slot="${i}">
     <input aria-label="${schema.label} ${i+1}" placeholder="${schema.label} ${i+1}" value="${safe(row.name)}" maxlength="80" data-field="name">
     <input aria-label="${schema.label} ${i+1} 금액" inputmode="numeric" placeholder="0원" value="${fmt(row.amount)}" data-field="amount">
     ${type==="transfer"?`<div class="rec">${rule?`<small>${ending?"이달 종료":"정기결제"}</small>`:""}<button class="soft" data-rec="${i}" ${ending?"disabled":""} aria-label="${i+1}번 정기결제 ${rule?"해지":"시작"}">${rule?"해지":"정기결제 시작"}</button><button class="soft delete-row" data-delete-row="transfer" data-slot-index="${i}" aria-label="${i+1}번 계좌이체 행 삭제" ${!row.name&&!row.amount?"disabled":""}>삭제</button></div>`:`<button class="soft delete-row" data-delete-row="${type}" data-slot-index="${i}" aria-label="${schema.label} ${i+1} 삭제" ${!row.name&&!row.amount?"disabled":""}>삭제</button>`}</div>`;
@@ -695,7 +703,7 @@ function assetPanel(){
 }
 function entry(){
   const ledger=yearLedger(year);
-  return heading(year+"년 "+month+"월 입력","항목명과 금액을 원 단위로 입력하세요.")+jointNote()+prepNote(month)+
+  return heading(year+"년 "+month+"월 입력","항목명과 금액을 원 단위로 입력하세요. 키보드 방향키(↑↓←→)로 입력칸을 옮겨 다닐 수 있습니다.")+jointNote()+prepNote(month)+
     `<div class="monthlist" aria-label="입력할 월">${months.map(m=>`<button data-month="${m}" aria-pressed="${m===month}" class="${beforeOpening(year,m)?"prep":""}" ${beforeOpening(year,m)?'title="개업 전 준비기간"':""}>${m}월</button>`).join("")}</div><div id="monthMetrics">${metrics(ledger.rows[month-1])}</div>
     <section class="entry-section" aria-labelledby="salesHeading">
       <h2 id="salesHeading">매출 영역</h2>
@@ -1661,6 +1669,30 @@ function refreshEntryTotals(){
   document.querySelector("#monthMetrics").innerHTML=metrics(ledger.rows[month-1]);
   document.querySelector("#ownerResult").innerHTML=ownerBreakdown(ledger);
 }
+// 매출·카드·계좌이체 입력칸: 위/아래 화살표로 위아래 칸, 왼쪽/오른쪽 화살표로 항목명↔금액 이동
+view.addEventListener("keydown",event=>{
+  const input=event.target;
+  if(input.tagName!=="INPUT" || !input.dataset.field || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const key=event.key;
+  if(!["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(key)) return;
+  const fieldName=input.dataset.field;
+  let target=null;
+  if(key==="ArrowUp" || key==="ArrowDown"){
+    const cells=[...view.querySelectorAll(`.entryrow input[data-field="${fieldName}"]`)];
+    target=cells[cells.indexOf(input)+(key==="ArrowUp"?-1:1)];
+  } else {
+    const {selectionStart:start,selectionEnd:end,value}=input;
+    const whole=start===0 && end===value.length;
+    const atEdge=key==="ArrowLeft" ? (whole || end===0) : (whole || start===value.length);
+    if(!atEdge) return;
+    const row=[...input.closest(".entryrow").querySelectorAll("input[data-field]")];
+    target=row[row.indexOf(input)+(key==="ArrowLeft"?-1:1)];
+  }
+  if(!target) return;
+  event.preventDefault();
+  target.focus();
+  target.select();
+});
 view.addEventListener("input",event=>{
   const input=event.target;
   if(input.dataset.analysis && input.tagName==="INPUT" && input.type!=="checkbox"){
