@@ -6,5 +6,7 @@
   "assets": {
     "directory": "./",
     "not_found_handling": "404-page"
-  }
+  },
+  // main이 아닌 브랜치의 미리보기 빌드에 필요합니다. 없으면 빌드가 실패합니다.
+  "previews": {}
 }
