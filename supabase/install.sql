@@ -178,6 +178,26 @@ create table if not exists public.admin_logs (
 alter table public.admin_logs enable row level security;
 revoke all on table public.admin_logs from anon, authenticated;
 
+-- 관리 기록은 2년 동안 보관하고, 그보다 오래된 기록은 새 관리 기록이 남을 때 자동으로 지웁니다.
+-- (개인정보처리방침의 보관 기간과 같아야 합니다. 정리에 실패해도 관리자 작업은 그대로 진행됩니다.)
+create index if not exists admin_logs_at_idx on public.admin_logs (at);
+create or replace function public.purge_old_admin_logs()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  delete from public.admin_logs g where g.at < now() - interval '2 years';
+  return null;
+exception when others then
+  raise warning '오래된 관리 기록을 지우지 못했습니다: %', sqlerrm;
+  return null;
+end;
+$$;
+revoke execute on function public.purge_old_admin_logs() from public, anon, authenticated;
+drop trigger if exists admin_logs_purge_old on public.admin_logs;
+create trigger admin_logs_purge_old after insert on public.admin_logs
+  for each statement execute function public.purge_old_admin_logs();
+
 -- 3. 마스터 지정
 insert into public.admins (email, role) values ('ssuk9035@gmail.com', 'master')
 on conflict (email) do update set role = 'master';
@@ -714,6 +734,7 @@ end;
 $$;
 revoke execute on function public.mail_masters(text, text) from public, anon, authenticated;
 
+-- 메일은 Resend(국외)를 거치므로 상호·원장 이름·이메일만 넣습니다. 사업자번호·개업일은 관리자 화면에서 확인합니다.
 create or replace function public.notify_new_profile()
 returns trigger
 language plpgsql security definer set search_path = ''
@@ -731,10 +752,9 @@ begin
     || '<table style="font-size:14px;line-height:1.8;border-collapse:collapse">'
     || '<tr><td style="color:#56627a;padding-right:14px">상호</td><td><b>' || public.html_text(new.clinic_name) || '</b></td></tr>'
     || '<tr><td style="color:#56627a;padding-right:14px">원장</td><td>' || public.html_text(new.owner_name) || '</td></tr>'
-    || '<tr><td style="color:#56627a;padding-right:14px">사업자번호</td><td>' || public.html_text(new.business_number) || '</td></tr>'
-    || '<tr><td style="color:#56627a;padding-right:14px">개업일</td><td>' || coalesce(to_char(new.opened_on, 'YYYY.MM.DD'), '—') || '</td></tr>'
     || '<tr><td style="color:#56627a;padding-right:14px">이메일</td><td>' || public.html_text(member_mail) || '</td></tr>'
     || '</table>'
+    || '<p style="font-size:13px;color:#56627a;margin:12px 0 0">사업자번호와 개업일은 관리자 화면에서 확인해 주세요.</p>'
     || '<p style="margin:20px 0"><a href="https://taxchart.kr/?admin" style="display:inline-block;background:#1c2f96;color:#fff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:bold">관리자 화면에서 승인하기</a></p>'
     || '<p style="font-size:12px;color:#56627a">택스차트 관리자 알림 · 이 메일은 발신 전용입니다.</p></div>'
   );
