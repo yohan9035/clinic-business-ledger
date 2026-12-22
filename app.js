@@ -989,17 +989,13 @@ async function loadAdmin(kind){
   catch(error){ adminCache[kind]=[]; alert("목록을 불러오지 못했습니다. ("+error.message+")"); }
   if(tab===kind && !viewingMember) render();
 }
-// 개업 연차: 올해 - 개업연도 + 1 (2026년 개업이면 2027년에 2년차)
-function yearsOpen(openedOn){
-  const y=+String(openedOn||"").slice(0,4);
-  if(!y) return null;
-  return currentYear-y+1;
-}
+// 개업 연차 칸 (소득률 분석): 선택한 귀속연도 기준, 개업한 해가 1년차
 function openedCell(m){
-  const n=yearsOpen(m.opened_on);
+  const n=tenureOf(m,year);
   const fix=adminRole==="master"&&m.clinic_name?`<button class="linkbtn small" data-set-opened="${m.user_id}">${m.opened_on?"수정":"입력"}</button>`:"";
-  if(!n) return `<span class="muted">개업일 미입력</span> ${fix}`;
-  return `<strong>${n<1||String(m.opened_on)>todayIso()?"개업 예정":n+"년차"}</strong><br><span class="muted small nowrap">${safe(String(m.opened_on).replace(/-/g,"."))} 개업</span> ${fix}`;
+  if(n===null) return `<span class="muted">개업일 미입력</span> ${fix}`;
+  const label=String(m.opened_on)>todayIso()?"개업 예정":n<1?tenureLabel("future"):n+"년차";
+  return `<strong>${label}</strong><br><span class="muted small nowrap">${safe(String(m.opened_on).replace(/-/g,"."))} 개업</span> ${fix}`;
 }
 let managerFilter="all";
 // 회원 표시 이름: 상호 · 원장 (정보 미제출이면 이메일)
@@ -1033,7 +1029,7 @@ async function assignManager(target,manager){
   render();
 }
 async function setOpened(target){
-  const m=(adminCache.members||[]).find(x=>x.user_id===target);
+  const m=[...(adminCache.analysis||[]),...(adminCache.members||[])].find(x=>x.user_id===target);
   if(!m) return;
   const answer=prompt(`${m.clinic_name} ${m.owner_name} 원장\n사업자등록증의 개업연월일을 입력하세요. (예: 2026-03-02)\n개업 예정일(오늘 이후 날짜)도 입력할 수 있습니다.\n비우고 확인을 누르면 개업일을 지웁니다.`,m.opened_on||"");
   if(answer===null) return;
@@ -1041,7 +1037,7 @@ async function setOpened(target){
   if(value && !/^\d{4}-\d{1,2}-\d{1,2}$/.test(value)){ alert("날짜를 2026-03-02 형식으로 입력해 주세요."); return; }
   try { await adminCall("admin_set_opened",{target,opened:value||null}); }
   catch(error){ alert("개업일을 저장하지 못했습니다. ("+error.message+")"); return; }
-  adminCache.members=null; adminCache.logs=null;
+  adminCache.members=null; adminCache.logs=null; adminCache.analysis=null;
   render();
 }
 // 마스터: 회원 사업장 정보 수정 (승인 상태와 가계부는 그대로)
@@ -1208,7 +1204,7 @@ async function clearDepRequest(id){
 // ---------- 회원 목록 소득률 높음 표시 (입력 3개월 이상 회원) ----------
 const HIGH_RATE_RED=40, HIGH_RATE_ORANGE=30, HIGH_RATE_MIN_MONTHS=3;
 let highRateOnly=false, rateLoading=false;
-const rateMemo={key:null,map:new Map()};
+const rateMemo={key:null,source:null,map:new Map()};
 async function loadRatesQuietly(){
   if(rateLoading || adminCache.analysis) return;
   rateLoading=true;
@@ -1219,14 +1215,13 @@ async function loadRatesQuietly(){
 // 회원별 소득률 (선택한 귀속연도, 입력한 달만 합산). 입력 3개월 미만이면 표시하지 않는다.
 function memberRate(m){
   if(!adminCache.analysis) return null;
-  const memoKey=`${year}|${adminCache.analysis.length}`;
-  if(rateMemo.key!==memoKey){
+  if(rateMemo.key!==year || rateMemo.source!==adminCache.analysis){
     rateMemo.map=new Map();
     adminCache.analysis.forEach(a=>{
       const t=summarizeMember(a.ledger,year,"entered",a.opened_on);
       if(t && t.months>=HIGH_RATE_MIN_MONTHS && t.manualRate!==null) rateMemo.map.set(a.user_id,{rate:t.manualRate,months:t.months});
     });
-    rateMemo.key=memoKey;
+    rateMemo.key=year; rateMemo.source=adminCache.analysis;
   }
   return rateMemo.map.get(m.joint_owner||m.user_id) || rateMemo.map.get(m.user_id) || null;
 }
@@ -1247,7 +1242,7 @@ function memberRows(){
     : m.manager_email===managerFilter;
   const list=all.filter(m=>(memberStatusFilter==="all" || memberStatus(m)===memberStatusFilter) && byManager(m) &&
     memberMatches(m,q) && (!highRateOnly || highRateLevel(memberRate(m)))).sort((a,b)=>(b.dep_requested_at?1:0)-(a.dep_requested_at?1:0));
-  if(!list.length) return `<tr><td colspan="8" class="empty">${q||memberStatusFilter!=="all"||managerFilter!=="all"||highRateOnly?"조건에 맞는 회원이 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
+  if(!list.length) return `<tr><td colspan="6" class="empty">${q||memberStatusFilter!=="all"||managerFilter!=="all"||highRateOnly?"조건에 맞는 회원이 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
   const master=adminRole==="master";
   return list.map(m=>{
     const st=memberStatus(m);
@@ -1259,7 +1254,6 @@ function memberRows(){
     return `<tr class="${st==="pending"?"pendingrow":""}${m.dep_requested_at?" depreqrow":""}${hr?" highrate-"+hr:""}">
     <td>${depRequestCell(m)}${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name)} 원장`:(m.admin_role&&adminNameOf(m.email)?`<strong>${safe(adminNameOf(m.email))}</strong>`:`<span class="muted">정보 미제출</span><br><span class="muted small">${safe(m.email)}</span>`)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}${m.confirmed?"":'<br><span class="muted small">메일 미인증</span>'}${highRateBadge(m)}</td>
     <td>${m.business_number?`${safe(m.business_number)}${jointCell(m,bizCount,master)}`:'<span class="muted">—</span>'}</td>
-    <td>${openedCell(m)}</td>
     <td class="managercell">${managerCell(m)}</td>
     <td><span class="statusbadge ${st}">${statusName[st]}</span>${st==="rejected"&&m.reject_reason?`<br><span class="muted small">${safe(m.reject_reason)}</span>`:""}${m.submitted_at?`<br><span class="muted small">제출 ${when(m.submitted_at)}</span>`:""}</td>
     <td><span class="muted small">가입 ${when(m.joined_at)}<br>로그인 ${when(m.last_sign_in_at)}<br>최근 입력 ${m.last_input_on?String(m.last_input_on).replace(/-/g,"."):"—"}</span></td>
@@ -1326,7 +1320,7 @@ function membersPage(){
   const highChip=highCount===null?`<span class="muted small">소득률 계산 중…</span>`:`<button class="chip highratechip" data-high-rate aria-pressed="${highRateOnly}">소득률 높음 ${highCount}</button>`;
   return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명${depCount?` · <b class="depreqcount">감가상각 입력 요청 ${depCount}명</b>`:""}`,'<button class="soft" data-refresh="members">새로고침</button>')+
     `<section class="panel"><div class="memberfilters"><div class="chips">${chips}${highChip}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="상호, 원장 이름" value="${safe(memberFilter)}"></label></div>
-    <div class="scroll"><table class="admintable membertable"><thead><tr><th>상호 · 원장</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
+    <div class="scroll"><table class="admintable membertable"><thead><tr><th>상호 · 원장</th><th>사업자등록번호</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
     <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 정보 수정: 상호·사업자번호·전화번호·개업일 수정, 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로 볼 수 있습니다. 내가 담당하는 회원은 <b>편집</b> 버튼으로 감가상각 리셋(전년도 말 감가상각 잔액)을 입력할 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
     <p class="hint"><span class="highrate red">소득률 높음</span> 빨간색은 소득률 ${HIGH_RATE_RED}% 이상, <span class="highrate orange">소득률 높음</span> 주황색은 ${HIGH_RATE_ORANGE}% 이상 ${HIGH_RATE_RED}% 미만입니다. 오른쪽 위 귀속연도(${year}년)에 ${HIGH_RATE_MIN_MONTHS}개월 이상 입력한 회원만, 입력한 달의 매출·비용으로 계산합니다 (소득 ÷ 매출, 소득률 분석과 같은 계산식). 소득률을 계산하려고 회원 가계부를 불러오므로 관리 기록에 '소득률 분석 열람'이 남습니다.</p>
     <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">같은 사업자번호</span> 표시가 붙습니다. 공동명의 원장님이라면 마스터가 <b>공동명의 연결</b>로 두 계정이 장부 하나를 함께 쓰게 할 수 있습니다 (2명까지, 한 번에 한 분만 로그인). 소득률 분석과 통계에는 사업장 1개로 나옵니다.</p></section>`;
@@ -1374,7 +1368,7 @@ function logsPage(){
 }
 // ---------- 소득률 분석 (관리자·마스터) ----------
 const analysisState={basis:"entered",min:"",max:"",sort:"rate",q:"",approvedOnly:true,tenure:"all",group:"band",minMonths:"1"};
-const analysisMemo={key:null,rows:[]};
+const analysisMemo={key:null,source:null,rows:[]};
 // 회원 가계부 화면과 같은 계산식(yearLedger)으로 연간 합계를 낸다.
 function summarizeMember(raw,y,basis,opened=null){
   const saved=data, savedJoint=joint;
@@ -1420,10 +1414,10 @@ function tenureOptions(group){
   return [...keys,"none"];
 }
 function analysisRowsData(){
-  const memoKey=`${year}|${analysisState.basis}|${adminCache.analysis?.length}`;
-  if(analysisMemo.key!==memoKey){
+  const memoKey=`${year}|${analysisState.basis}`;
+  if(analysisMemo.key!==memoKey || analysisMemo.source!==adminCache.analysis){
     analysisMemo.rows=(adminCache.analysis||[]).map(m=>({...m,summary:summarizeMember(m.ledger,year,analysisState.basis,m.opened_on)})).filter(m=>m.summary);
-    analysisMemo.key=memoKey;
+    analysisMemo.key=memoKey; analysisMemo.source=adminCache.analysis;
   }
   const min=analysisState.min===""?null:Number(analysisState.min);
   const max=analysisState.max===""?null:Number(analysisState.max);
@@ -1454,6 +1448,7 @@ function analysisRows(list){
     <td class="num">${t.months}개월</td>
     <td class="num">${money(t.sales)}</td><td class="num">${money(t.cost)}</td>
     <td class="num ${t.income<0?"negative":""}">${money(t.income)}</td>
+    <td class="tenurecell">${openedCell(m)}</td>
     <td class="num"><span class="ratecell"><b style="width:${t.rate===null?0:Math.max(0,Math.min(100,t.rate))}%"></b><em>${pct(t.rate)}</em></span></td>
     <td><button class="soft" data-view-member="${m.user_id}" data-email="${safe(memberLabel(m))}">보기</button></td></tr>`;}).join("");
 }
@@ -1523,7 +1518,7 @@ function analysisPage(){
       <label class="checkline"><input type="checkbox" data-analysis="approvedOnly" ${analysisState.approvedOnly?"checked":""}>승인된 회원만</label>
     </div>
     <p class="analysissummary" id="analysisSummary">${analysisSummary(list)}</p>
-    <div class="scroll"><table class="admintable"><thead><tr><th>상호 · 원장</th><th class="num">입력 월</th><th class="num">매출</th><th class="num">비용</th><th class="num">소득</th><th class="num">소득률</th><th>가계부</th></tr></thead><tbody id="analysisRows">${analysisRows(list)}</tbody></table></div>
+    <div class="scroll"><table class="admintable"><thead><tr><th>상호 · 원장</th><th class="num">입력 월</th><th class="num">매출</th><th class="num">비용</th><th class="num">소득</th><th class="tenurecell">개업 · 연차</th><th class="num">소득률</th><th>가계부</th></tr></thead><tbody id="analysisRows">${analysisRows(list)}</tbody></table></div>
     <p class="hint">회원 가계부 화면과 같은 계산식(정기결제·인건비·사대보험·감가상각·원장 보험료 추정 포함)으로 계산합니다. 소득률 = 소득 ÷ 매출. 매출이 없는 회원은 소득률 조건을 넣으면 목록에서 빠집니다. 연차는 ${year}년 기준이며 개업한 해가 1년차입니다. 이 화면을 열면 관리 기록에 남습니다.</p></section>
 `;
 }
@@ -2704,7 +2699,8 @@ function leaveApp(){
   adminName = "";
   viewingMember = null;
   adminCache.members = adminCache.analysis = adminCache.admins = adminCache.managers = adminCache.logs = adminCache.usage = null;
-  analysisMemo.key = null;
+  analysisMemo.key = analysisMemo.source = null;
+  analysisMemo.rows = [];
   memberFilter = "";
   memberStatusFilter = "all"; highRateOnly = false;
   managerFilter = "all";
