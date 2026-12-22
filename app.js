@@ -1044,6 +1044,52 @@ async function setOpened(target){
   adminCache.members=null; adminCache.logs=null;
   render();
 }
+// 마스터: 회원 사업장 정보 수정 (승인 상태와 가계부는 그대로)
+function openProfileEdit(id){
+  const m=(adminCache.members||[]).find(x=>x.user_id===id);
+  if(!m) return;
+  let d=document.querySelector("#profileDialog");
+  if(!d){ d=document.createElement("dialog"); d.id="profileDialog"; d.className="jointdialog"; d.setAttribute("aria-labelledby","profileEditTitle"); document.body.appendChild(d); }
+  const partner=m.joint_owner?jointPartnerOf(m):null;
+  const before=String(m.opened_on||"");
+  d.innerHTML=`<form id="profileEditForm" class="gateform" novalidate>
+    <h2 id="profileEditTitle">회원 정보 수정</h2>
+    <p class="hint">${safe(m.email||"")}<br>저장하면 바로 적용됩니다. 승인 상태와 가계부는 그대로 유지됩니다.</p>
+    <label>상호<input id="peClinic" maxlength="100" value="${safe(m.clinic_name||"")}"></label>
+    <label>원장 이름<input id="peOwner" maxlength="50" value="${safe(m.owner_name||"")}"></label>
+    <label>사업자등록번호<input id="peBizNo" inputmode="numeric" maxlength="12" value="${safe(m.business_number||"")}">${m.joint_owner?`<small class="fieldhelp">공동명의로 연결된 ${partner?safe(partner.owner_name||"")+" ":""}원장님의 사업자등록번호도 함께 바뀝니다.</small>`:""}</label>
+    <label>전화번호<input id="pePhone" type="tel" inputmode="tel" maxlength="13" value="${safe(m.phone||"")}"></label>
+    <label>개업일<input id="peOpened" type="date" min="1950-01-01" max="${maxOpened()}" value="${safe(before)}"><small class="fieldhelp">잘못 입력한 날짜를 바로잡을 때만 고치세요. 폐업 후 새로 개업한 회원도 처음 개업일을 그대로 둡니다. 새 날짜로 바꾸면 그 이전 달이 개업 전 준비기간으로 계산되어 소득세 예측이 달라집니다.</small></label>
+    <p class="auth-message" id="peMessage" role="alert"></p>
+    <div class="dialogbtns"><button type="button" class="soft" data-profile-cancel>취소</button><button type="submit" class="primary">저장</button></div>
+  </form>`;
+  d.querySelector("[data-profile-cancel]").addEventListener("click",()=>d.close());
+  d.querySelector("#profileEditForm").addEventListener("submit",async event=>{
+    event.preventDefault();
+    const value=key=>d.querySelector("#"+key).value.trim();
+    const msg=d.querySelector("#peMessage");
+    const clinic=value("peClinic"), owner=value("peOwner"), bizno=value("peBizNo"), tel=value("pePhone"), opened=value("peOpened");
+    msg.textContent="";
+    if(!clinic){ msg.textContent="상호를 입력해 주세요."; return; }
+    if(!owner){ msg.textContent="원장 이름을 입력해 주세요."; return; }
+    if(bizDigits({business_number:bizno})!==bizDigits(m) && !validBizNo(bizno)){ msg.textContent="사업자등록번호를 다시 확인해 주세요. (숫자 10자리)"; return; }
+    if((tel || m.phone) && !validPhone(tel)){ msg.textContent="전화번호를 다시 확인해 주세요. (예: 010-1234-5678)"; return; }
+    if((opened || before) && (!/^\d{4}-\d{2}-\d{2}$/.test(opened) || opened>maxOpened() || opened<"1950-01-01")){ msg.textContent="개업일을 다시 확인해 주세요."; return; }
+    if(before && opened!==before && !confirm(`개업일을 ${before}에서 ${opened}로 바꿀까요?\n\n이 회원의 소득세 예측이 달라질 수 있습니다.`)) return;
+    const button=d.querySelector('button[type="submit"]');
+    button.disabled=true;
+    try { await adminCall("admin_update_profile",{target:id,clinic,owner,bizno,tel,opened:opened||null}); }
+    catch(error){
+      button.disabled=false;
+      msg.textContent=error.code==="PGRST202"?"서버에 새 기능이 아직 설치되지 않았습니다. Supabase에서 SQL을 먼저 실행해 주세요.":"저장하지 못했습니다. ("+error.message+")";
+      return;
+    }
+    d.close();
+    adminCache.members=null; adminCache.logs=null; adminCache.analysis=null;
+    render();
+  });
+  d.showModal();
+}
 let memberStatusFilter = "all";
 const statusName={pending:"승인 대기",approved:"승인",rejected:"반려",none:"정보 미제출"};
 const memberStatus=m=>m.status||"none";
@@ -1217,7 +1263,7 @@ function memberRows(){
     <td class="managercell">${managerCell(m)}</td>
     <td><span class="statusbadge ${st}">${statusName[st]}</span>${st==="rejected"&&m.reject_reason?`<br><span class="muted small">${safe(m.reject_reason)}</span>`:""}${m.submitted_at?`<br><span class="muted small">제출 ${when(m.submitted_at)}</span>`:""}</td>
     <td><span class="muted small">가입 ${when(m.joined_at)}<br>로그인 ${when(m.last_sign_in_at)}<br>최근 입력 ${m.last_input_on?String(m.last_input_on).replace(/-/g,"."):"—"}</span></td>
-    <td class="actions"><div class="actionbtns">${review}<button class="soft" data-view-member="${m.user_id}" data-email="${safe(memberLabel(m))}">보기</button>${!master&&m.manager_email===myEmail()&&m.clinic_name?`<button class="soft" data-edit-dep="${m.user_id}" data-email="${safe(memberLabel(m))}" title="담당 회원의 감가상각 리셋을 입력합니다">편집</button>`:""}${master?`<button class="soft" data-edit-member="${m.user_id}" data-email="${safe(memberLabel(m))}">편집</button>${m.admin_role?"":`<button class="soft delete-row" data-delete-member="${m.user_id}" data-email="${safe(m.clinic_name||m.email)}" data-label="${safe(memberLabel(m))}">탈퇴</button>`}`:""}</div></td>
+    <td class="actions"><div class="actionbtns">${review}<button class="soft" data-view-member="${m.user_id}" data-email="${safe(memberLabel(m))}">보기</button>${!master&&m.manager_email===myEmail()&&m.clinic_name?`<button class="soft" data-edit-dep="${m.user_id}" data-email="${safe(memberLabel(m))}" title="담당 회원의 감가상각 리셋을 입력합니다">편집</button>`:""}${master&&m.clinic_name?`<button class="soft" data-edit-profile="${m.user_id}">정보 수정</button>`:""}${master?`<button class="soft" data-edit-member="${m.user_id}" data-email="${safe(memberLabel(m))}">편집</button>${m.admin_role?"":`<button class="soft delete-row" data-delete-member="${m.user_id}" data-email="${safe(m.clinic_name||m.email)}" data-label="${safe(memberLabel(m))}">탈퇴</button>`}`:""}</div></td>
   </tr>`;}).join("");
 }
 function updatePendingBadge(){
@@ -1281,7 +1327,7 @@ function membersPage(){
   return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명${depCount?` · <b class="depreqcount">감가상각 입력 요청 ${depCount}명</b>`:""}`,'<button class="soft" data-refresh="members">새로고침</button>')+
     `<section class="panel"><div class="memberfilters"><div class="chips">${chips}${highChip}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="상호, 원장 이름" value="${safe(memberFilter)}"></label></div>
     <div class="scroll"><table class="admintable membertable"><thead><tr><th>상호 · 원장</th><th>사업자등록번호</th><th>개업 · 연차</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
-    <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로 볼 수 있습니다. 내가 담당하는 회원은 <b>편집</b> 버튼으로 감가상각 리셋(전년도 말 감가상각 잔액)을 입력할 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
+    <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 정보 수정: 상호·사업자번호·전화번호·개업일 수정, 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로 볼 수 있습니다. 내가 담당하는 회원은 <b>편집</b> 버튼으로 감가상각 리셋(전년도 말 감가상각 잔액)을 입력할 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
     <p class="hint"><span class="highrate red">소득률 높음</span> 빨간색은 소득률 ${HIGH_RATE_RED}% 이상, <span class="highrate orange">소득률 높음</span> 주황색은 ${HIGH_RATE_ORANGE}% 이상 ${HIGH_RATE_RED}% 미만입니다. 오른쪽 위 귀속연도(${year}년)에 ${HIGH_RATE_MIN_MONTHS}개월 이상 입력한 회원만, 입력한 달의 매출·비용으로 계산합니다 (소득 ÷ 매출, 소득률 분석과 같은 계산식). 소득률을 계산하려고 회원 가계부를 불러오므로 관리 기록에 '소득률 분석 열람'이 남습니다.</p>
     <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">같은 사업자번호</span> 표시가 붙습니다. 공동명의 원장님이라면 마스터가 <b>공동명의 연결</b>로 두 계정이 장부 하나를 함께 쓰게 할 수 있습니다 (2명까지, 한 번에 한 분만 로그인). 소득률 분석과 통계에는 사업장 1개로 나옵니다.</p></section>`;
 }
@@ -1318,7 +1364,7 @@ function adminsPage(){
     ${adminCache.admins.map(a=>`<tr><td>${a.name?safe(a.name):'<span class="muted">미입력</span>'}</td><td class="emailcell">${safe(a.email)}</td><td><span class="rolebadge small">${roleName[a.role]||a.role}</span></td><td>${a.signed_up?"가입 완료":'<span class="muted">아직 가입 전</span>'}</td><td>${safe(a.invited_by||"—")}</td><td>${when(a.created_at)}</td><td>${a.role==="master"?"":`<button class="soft delete-row" data-remove-admin="${safe(a.email)}">해제</button>`}</td></tr>`).join("")}
     </tbody></table></div></section>`;
 }
-const actionName={depclear:"감가상각 요청 완료",link:"공동명의 연결",unlink:"공동명의 해제",share:"손익분배비율 변경",depreset:"감가상각 리셋 입력",assign:"담당 지정",unassign:"담당 해제",opened:"개업일 수정",mfareset:"OTP 초기화",summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
+const actionName={depclear:"감가상각 요청 완료",link:"공동명의 연결",unlink:"공동명의 해제",share:"손익분배비율 변경",depreset:"감가상각 리셋 입력",assign:"담당 지정",unassign:"담당 해제",opened:"개업일 수정",profile:"회원 정보 수정",mfareset:"OTP 초기화",summary:"소득률 분석 열람",view:"가계부 열람",edit:"가계부 편집",delete:"회원 탈퇴 처리",invite:"관리자 초대",remove:"관리자 해제",approve:"가입 승인",reject:"반려·승인 취소"};
 function logsPage(){
   if(!adminCache.logs){ loadAdmin("logs"); return heading("관리 기록","불러오는 중입니다…"); }
   return heading("관리 기록","관리자가 회원 정보를 열람·편집·삭제한 기록입니다. (최근 200건)",'<button class="soft" data-refresh="logs">새로고침</button>')+
@@ -1602,6 +1648,7 @@ document.addEventListener("click",event=>{
   if(button.dataset.removeAdmin) removeAdmin(button.dataset.removeAdmin);
   if(button.hasAttribute("data-exit-member")) exitMember();
   if(button.dataset.review) reviewMember(button.dataset.target,button.dataset.review);
+  if(button.dataset.editProfile){ openProfileEdit(button.dataset.editProfile); return; }
   if(button.dataset.setOpened) setOpened(button.dataset.setOpened);
   if(button.hasAttribute("data-share")){ shareTaxchart(); return; }
   if(button.hasAttribute("data-test-notify")){ testNotify(button); return; }
