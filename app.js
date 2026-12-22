@@ -1324,7 +1324,7 @@ function logsPage(){
   return heading("관리 기록","관리자가 회원 정보를 열람·편집·삭제한 기록입니다. (최근 200건)",'<button class="soft" data-refresh="logs">새로고침</button>')+
     `<section class="panel"><div class="scroll"><table class="admintable"><thead><tr><th>일시</th><th>관리자</th><th>작업</th><th>대상</th></tr></thead><tbody>
     ${adminCache.logs.length?adminCache.logs.map(g=>`<tr><td>${when(g.at)}</td><td>${safe(g.admin_name||g.admin_email)}</td><td>${actionName[g.action]||safe(g.action)}</td><td>${safe(g.target_name||g.target_email||"—")}</td></tr>`).join(""):'<tr><td colspan="4" class="empty">기록이 없습니다.</td></tr>'}
-    </tbody></table></div><p class="hint">개인정보 보호를 위해 관리 기록은 지울 수 없게 되어 있습니다.</p></section>`;
+    </tbody></table></div><p class="hint">개인정보 보호를 위해 관리 기록은 임의로 지울 수 없으며, 2년이 지나면 자동으로 삭제됩니다.</p></section>`;
 }
 // ---------- 소득률 분석 (관리자·마스터) ----------
 const analysisState={basis:"entered",min:"",max:"",sort:"rate",q:"",approvedOnly:true,tenure:"all",group:"band",minMonths:"1"};
