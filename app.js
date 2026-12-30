@@ -1101,14 +1101,29 @@ async function adminCall(name,args){
   if(error) throw error;
   return result;
 }
+// 서버가 한 번에 최대 1,000줄까지만 주므로, 회원이 더 많으면 나눠서 끝까지 불러온다
+const ADMIN_FETCH_ROWS=1000;
+async function adminCallAll(name){
+  const rows=new Map();
+  for(let from=0;;from+=ADMIN_FETCH_ROWS){
+    const {data:part,error}=await db.rpc(name).range(from,from+ADMIN_FETCH_ROWS-1);
+    if(error) throw error;
+    (part||[]).forEach(x=>rows.set(x.user_id,x));
+    if((part||[]).length<ADMIN_FETCH_ROWS) return [...rows.values()];
+  }
+}
+// 회원별 동의 기록 (user_id → 기록). 불러오지 못하면 null이고, 이때는 모두 광고X로 본다
+async function loadConsents(){
+  try { return new Map((await adminCallAll("admin_consents")).map(c=>[c.user_id,c])); } catch { return null; }
+}
 async function loadAdmin(kind){
   const fn={members:"admin_list_members",analysis:"admin_all_ledgers",admins:"admin_list_admins",logs:"admin_recent_logs"}[kind];
-  if(kind==="members"){
-    // 동의 표시는 보조 정보라, 불러오지 못해도 회원 목록은 그대로 보여 준다
-    try { adminCache.consents=new Map((await adminCall("admin_consents")||[]).map(c=>[c.user_id,c])); }
-    catch { adminCache.consents=null; }
+  try {
+    if(kind==="members"){
+      const [members,consents]=await Promise.all([adminCallAll(fn),loadConsents()]);
+      adminCache.consents=consents; adminCache.members=members;
+    } else adminCache[kind]=kind==="analysis"?await adminCallAll(fn):await adminCall(fn) ?? [];
   }
-  try { adminCache[kind]=await adminCall(fn) ?? []; }
   catch(error){ adminCache[kind]=[]; alert("목록을 불러오지 못했습니다. ("+error.message+")"); }
   if(tab===kind && !viewingMember) render();
 }
@@ -1142,7 +1157,7 @@ async function loadAdminsQuietly(){
   adminsLoading=true;
   try { adminCache.managers=await adminCall("admin_manager_choices") ?? []; } catch { adminCache.managers=[]; }
   adminsLoading=false;
-  if(tab==="members" && !viewingMember && document.querySelector("#memberRows")) document.querySelector("#memberRows").innerHTML=memberRows();
+  if(tab==="members" && !viewingMember) refreshMemberList();
 }
 async function assignManager(target,manager){
   try { await adminCall("admin_assign",{target,manager:manager||null}); }
@@ -1229,7 +1244,7 @@ function jointCell(m,bizCount,master){
   }
   if(bizCount[bizDigits(m)]>1){
     const can=master && m.status==="approved" && jointCandidates(m).some(x=>x.status==="approved");
-    return ` <span class="dupbadge">같은 사업자번호</span>${can?`<div class="jointbtns"><button class="linkbtn" data-joint-link="${m.user_id}">공동명의 연결</button></div>`:""}`;
+    return `<br><span class="dupbadge">같은 사업자번호</span>${can?`<div class="jointbtns"><button class="linkbtn" data-joint-link="${m.user_id}">공동명의 연결</button></div>`:""}`;
   }
   return "";
 }
@@ -1331,7 +1346,7 @@ const rateMemo={key:null,source:null,map:new Map()};
 async function loadRatesQuietly(){
   if(rateLoading || adminCache.analysis) return;
   rateLoading=true;
-  try { adminCache.analysis=await adminCall("admin_all_ledgers") ?? []; } catch { adminCache.analysis=[]; }
+  try { adminCache.analysis=await adminCallAll("admin_all_ledgers"); } catch { adminCache.analysis=[]; }
   rateLoading=false;
   if(tab==="members" && !viewingMember) render();
 }
@@ -1358,18 +1373,56 @@ function consentBadge(m){
   if(!newRules() || !adminCache.consents || m.admin_role) return "";
   return adminCache.consents.get(m.user_id)?.policy_version===POLICY_VERSION?"":'<br><span class="muted small">새 약관 동의 전</span>';
 }
-function memberRows(){
+// ---------- 회원 목록 광고 동의 (선택 동의) ----------
+// 광고성 정보 받기에 동의한 기록이 있는 회원만 동의로 보고, 기록이 없으면 광고X
+let adFilter="all";
+const adAgreed=m=>adminCache.consents?.get(m.user_id)?.ad_agreed===true;
+const adBadge=m=>adAgreed(m)?"":' <span class="adx" title="광고성 정보 수신에 동의하지 않은 회원입니다. 상담 권유 메일·문자·전화를 보내지 마세요.">광고X</span>';
+// ---------- 회원 목록 거르기 · 쪽 나누기 (전체 회원을 거른 뒤 20명씩 보여 준다) ----------
+const MEMBER_PAGE_SIZE=20;
+let memberPage=1;
+// 광고 동의를 뺀 나머지 조건(상태·소득률·담당자·검색)에 맞는 회원
+function membersBeforeAd(){
   const q=memberFilter.trim().toLowerCase();
-  const all=adminCache.members||[];
-  const bizCount={};
-  all.forEach(m=>{ const b=bizDigits(m); if(b) bizCount[b]=(bizCount[b]||0)+1; });
   const byManager=m=>managerFilter==="all" ? true
     : managerFilter==="mine" ? m.manager_email===myEmail()
     : managerFilter==="none" ? !m.manager_email
     : m.manager_email===managerFilter;
-  const list=all.filter(m=>(memberStatusFilter==="all" || memberStatus(m)===memberStatusFilter) && byManager(m) &&
+  return (adminCache.members||[]).filter(m=>(memberStatusFilter==="all" || memberStatus(m)===memberStatusFilter) && byManager(m) &&
     memberMatches(m,q) && (!highRateOnly || highRateLevel(memberRate(m)))).sort((a,b)=>(b.dep_requested_at?1:0)-(a.dep_requested_at?1:0));
-  if(!list.length) return `<tr><td colspan="6" class="empty">${q||memberStatusFilter!=="all"||managerFilter!=="all"||highRateOnly?"조건에 맞는 회원이 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
+}
+function memberListParts(){
+  const base=membersBeforeAd(), agreed=base.filter(adAgreed).length;
+  const list=adFilter==="all"?base:base.filter(m=>adAgreed(m)===(adFilter==="yes"));
+  const pages=Math.max(1,Math.ceil(list.length/MEMBER_PAGE_SIZE));
+  memberPage=Math.min(Math.max(1,memberPage),pages);
+  const from=(memberPage-1)*MEMBER_PAGE_SIZE;
+  return {ads:adChips(base.length,agreed),rows:memberRows(list.slice(from,from+MEMBER_PAGE_SIZE)),pager:memberPager(list.length,pages,from)};
+}
+function adChips(total,agreed){
+  const chip=(key,label,n)=>`<button class="chip" data-ad-filter="${key}" aria-pressed="${adFilter===key}">${label} ${n}</button>`;
+  return `<span class="adlabel">${highRateOnly?'<b class="highrate red">소득률 높음</b> 중 ':""}광고 동의</span>${chip("all","전체",total)}${chip("yes","동의",agreed)}${chip("no","미동의(광고X)",total-agreed)}`;
+}
+function memberPager(total,pages,from){
+  if(!total) return "";
+  const first=Math.max(1,Math.min(memberPage-2,pages-4)), last=Math.min(pages,first+4);
+  const go=(page,label,extra="")=>`<button class="soft" data-member-page="${page}" ${extra}>${label}</button>`;
+  const numbers=Array.from({length:last-first+1},(_,i)=>first+i).map(n=>go(n,n,n===memberPage?'aria-current="page"':`aria-label="${n}쪽"`)).join("");
+  return `<span class="muted small">${total}명 중 ${from+1}–${Math.min(total,from+MEMBER_PAGE_SIZE)}번째</span>${pages>1?`<div class="pagebuttons">${go(1,"처음",memberPage===1?"disabled":"")}${go(memberPage-1,"이전",memberPage===1?"disabled":"")}${numbers}${go(memberPage+1,"다음",memberPage===pages?"disabled":"")}${go(pages,"마지막",memberPage===pages?"disabled":"")}</div>`:""}`;
+}
+// 검색어를 지우지 않도록 표와 숫자만 다시 그린다. 조건이 바뀌면 1쪽으로 돌아간다
+function refreshMemberList(page=memberPage){
+  if(!document.querySelector("#memberRows")) return;
+  memberPage=page;
+  const {ads,rows,pager}=memberListParts();
+  document.querySelector("#adChips").innerHTML=ads;
+  document.querySelector("#memberRows").innerHTML=rows;
+  document.querySelector("#memberPager").innerHTML=pager;
+}
+function memberRows(list){
+  const bizCount={};
+  (adminCache.members||[]).forEach(m=>{ const b=bizDigits(m); if(b) bizCount[b]=(bizCount[b]||0)+1; });
+  if(!list.length) return `<tr><td colspan="6" class="empty">${memberFilter.trim()||adFilter!=="all"||memberStatusFilter!=="all"||managerFilter!=="all"||highRateOnly?"조건에 맞는 회원이 없습니다.":"가입한 회원이 없습니다."}</td></tr>`;
   const master=adminRole==="master";
   return list.map(m=>{
     const st=memberStatus(m);
@@ -1379,8 +1432,8 @@ function memberRows(){
       : `<button class="primary small" data-review="approved" data-target="${m.user_id}">승인</button>`) : "";
     const hr=highRateLevel(memberRate(m));
     return `<tr class="${st==="pending"?"pendingrow":""}${m.dep_requested_at?" depreqrow":""}${hr?" highrate-"+hr:""}">
-    <td>${depRequestCell(m)}${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name)} 원장`:(m.admin_role&&adminNameOf(m.email)?`<strong>${safe(adminNameOf(m.email))}</strong>`:`<span class="muted">정보 미제출</span><br><span class="muted small">${safe(m.email)}</span>`)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}${m.confirmed?"":'<br><span class="muted small">메일 미인증</span>'}${highRateBadge(m)}${consentBadge(m)}</td>
-    <td>${m.business_number?`${safe(m.business_number)}${jointCell(m,bizCount,master)}`:'<span class="muted">—</span>'}</td>
+    <td>${depRequestCell(m)}${m.clinic_name?`<strong>${safe(m.clinic_name)}</strong><br>${safe(m.owner_name)} 원장`:(m.admin_role&&adminNameOf(m.email)?`<strong>${safe(adminNameOf(m.email))}</strong>`:`<span class="muted">정보 미제출</span><br><span class="muted small">${safe(m.email)}</span>`)}${m.admin_role?` <span class="rolebadge small">${roleName[m.admin_role]}</span>`:""}${m.confirmed?"":'<br><span class="muted small">메일 미인증</span>'}${highRateBadge(m)||"<br>"}${adBadge(m)}${consentBadge(m)}</td>
+    <td>${m.business_number?`${safe(m.business_number)}${m.phone?`<br><span class="memberphone">${safe(m.phone)}</span>`:""}${jointCell(m,bizCount,master)}`:'<span class="muted">—</span>'}</td>
     <td class="managercell">${managerCell(m)}</td>
     <td><span class="statusbadge ${st}">${statusName[st]}</span>${st==="rejected"&&m.reject_reason?`<br><span class="muted small">${safe(m.reject_reason)}</span>`:""}${m.submitted_at?`<br><span class="muted small">제출 ${when(m.submitted_at)}</span>`:""}</td>
     <td><span class="muted small">가입 ${when(m.joined_at)}<br>로그인 ${when(m.last_sign_in_at)}<br>최근 입력 ${m.last_input_on?String(m.last_input_on).replace(/-/g,"."):"—"}</span></td>
@@ -1445,9 +1498,12 @@ function membersPage(){
   const depCount=all.filter(m=>m.dep_requested_at).length;
   const highCount=adminCache.analysis?all.filter(m=>highRateLevel(memberRate(m))).length:null;
   const highChip=highCount===null?`<span class="muted small">소득률 계산 중…</span>`:`<button class="chip highratechip" data-high-rate aria-pressed="${highRateOnly}">소득률 높음 ${highCount}</button>`;
+  const {ads,rows,pager}=memberListParts();
   return heading("회원 목록",`전체 ${all.length}명 · 승인 대기 ${count("pending")}명 · 담당 미지정 ${noneCount}명${depCount?` · <b class="depreqcount">감가상각 입력 요청 ${depCount}명</b>`:""}`,'<button class="soft" data-refresh="members">새로고침</button>')+
-    `<section class="panel"><div class="memberfilters"><div class="chips">${chips}${highChip}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="상호, 원장 이름" value="${safe(memberFilter)}"></label></div>
-    <div class="scroll"><table class="admintable membertable"><thead><tr><th>상호 · 원장</th><th>사업자등록번호</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${memberRows()}</tbody></table></div>
+    `<section class="panel"><div class="memberfilters"><div class="chips">${chips}${highChip}</div>${managerSelect}<label class="membersearch">검색<input type="search" data-member-search placeholder="상호, 원장 이름" value="${safe(memberFilter)}"></label><div class="chips adchips" id="adChips" role="group" aria-label="광고 동의로 거르기">${ads}</div></div>
+    <div class="scroll"><table class="admintable membertable"><thead><tr><th>상호 · 원장</th><th>사업자등록번호<br>전화번호</th><th>담당</th><th>상태</th><th>가입 · 로그인</th><th>관리</th></tr></thead><tbody id="memberRows">${rows}</tbody></table></div>
+    <div class="memberpager" id="memberPager" role="group" aria-label="쪽 이동">${pager}</div>
+    <p class="hint"><span class="adx">광고X</span> 광고성 정보 수신(선택)에 동의하지 않은 회원입니다. 매출과 소득률은 볼 수 있지만, 상담 권유 메일·문자·전화는 보내지 마세요. 아직 동의 여부를 고르지 않은 회원도 광고X로 표시합니다.${adminCache.consents?"":" <b>지금은 동의 기록이 없거나 불러오지 못해 모두 광고X로 표시했습니다.</b>"}</p>
     <p class="hint">${adminRole==="master"?"승인하면 회원이 바로 가계부를 이용할 수 있습니다. 반려할 때 적은 사유는 회원에게 보입니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있습니다. 모든 관리자가 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다. 정보 수정: 상호·사업자번호·전화번호·개업일 수정, 보기: 읽기 전용, 편집: 회원 가계부 수정, 탈퇴: 계정과 가계부 영구 삭제.":"관리자 권한으로는 회원 정보와 가계부를 읽기 전용으로 볼 수 있습니다. 내가 담당하는 회원은 <b>편집</b> 버튼으로 감가상각 리셋(전년도 말 감가상각 잔액)을 입력할 수 있습니다. 승인·반려는 마스터만 할 수 있습니다. 담당 칸에서 회원마다 담당 관리자를 지정하거나 바꿀 수 있고, 바꾼 내용은 관리 기록에 남습니다."} 회원 가계부를 열면 관리 기록에 남습니다.</p>
     <p class="hint"><span class="highrate red">소득률 높음</span> 빨간색은 소득률 ${HIGH_RATE_RED}% 이상, <span class="highrate orange">소득률 높음</span> 주황색은 ${HIGH_RATE_ORANGE}% 이상 ${HIGH_RATE_RED}% 미만입니다. 오른쪽 위 귀속연도(${year}년)에 ${HIGH_RATE_MIN_MONTHS}개월 이상 입력한 회원만, 입력한 달의 매출·비용으로 계산합니다 (소득 ÷ 매출, 소득률 분석과 같은 계산식). 소득률을 계산하려고 회원 가계부를 불러오므로 관리 기록에 '소득률 분석 열람'이 남습니다.</p>
     <p class="hint">사업자등록번호가 실제로 등록된 번호인지는 <a href="https://www.hometax.go.kr" target="_blank" rel="noopener">홈택스</a>의 사업자등록 상태 조회에서 확인할 수 있습니다. 같은 사업자등록번호로 여러 계정이 가입하면 <span class="dupbadge">같은 사업자번호</span> 표시가 붙습니다. 공동명의 원장님이라면 마스터가 <b>공동명의 연결</b>로 두 계정이 장부 하나를 함께 쓰게 할 수 있습니다 (2명까지, 한 번에 한 분만 로그인). 소득률 분석과 통계에는 사업장 1개로 나옵니다.</p></section>`;
@@ -1780,8 +1836,10 @@ document.addEventListener("click",event=>{
   if(button.dataset.jointShare){ changeJointShare(button.dataset.jointShare); return; }
   if(button.dataset.jointUnlink){ unlinkJoint(button.dataset.jointUnlink); return; }
   if(button.hasAttribute("data-share-hide")){ try { localStorage.setItem(SHARE_HIDE_KEY,"1"); } catch {} document.querySelector("#shareCard")?.remove(); return; }
-  if(button.hasAttribute("data-high-rate")){ highRateOnly=!highRateOnly; render(); return; }
-  if(button.dataset.memberFilter){ memberStatusFilter=button.dataset.memberFilter; render(); }
+  if(button.hasAttribute("data-high-rate")){ highRateOnly=!highRateOnly; memberPage=1; render(); return; }
+  if(button.dataset.memberFilter){ memberStatusFilter=button.dataset.memberFilter; memberPage=1; render(); }
+  if(button.dataset.adFilter){ adFilter=button.dataset.adFilter; refreshMemberList(1); return; }
+  if(button.dataset.memberPage){ refreshMemberList(Number(button.dataset.memberPage)); document.querySelector(".membertable")?.scrollIntoView({block:"start"}); return; }
   if(button.dataset.statTenure!=null){ analysisState.tenure=analysisState.tenure===button.dataset.statTenure?"all":button.dataset.statTenure; render(); }
   if(button.dataset.addEntry) addEntrySlot(button.dataset.addEntry);
   if(button.dataset.costDetail) showCostDetails(+button.dataset.costDetail);
@@ -1883,7 +1941,7 @@ view.addEventListener("input",event=>{
   }
   if(input.hasAttribute("data-member-search")){
     memberFilter=input.value;
-    document.querySelector("#memberRows").innerHTML=memberRows();
+    refreshMemberList(1);
     return;
   }
   if(input.dataset.vat){
@@ -2021,7 +2079,7 @@ view.addEventListener("change",event=>{
   const input=event.target;
   if(input.dataset.assign){ assignManager(input.dataset.assign,input.value); return; }
   if(input.hasAttribute("data-usage-days")){ usageState.days=input.value; adminCache.usage=null; render(); return; }
-  if(input.hasAttribute("data-manager-filter")){ managerFilter=input.value; document.querySelector("#memberRows").innerHTML=memberRows(); return; }
+  if(input.hasAttribute("data-manager-filter")){ managerFilter=input.value; refreshMemberList(1); return; }
   if(input.dataset.analysis && (input.tagName==="SELECT" || input.type==="checkbox")){
     analysisState[input.dataset.analysis]=input.type==="checkbox"?input.checked:input.value;
     if(input.dataset.analysis==="basis") analysisMemo.key=null;
@@ -2960,11 +3018,11 @@ function leaveApp(){
   adminRole = null;
   adminName = "";
   viewingMember = null;
-  adminCache.members = adminCache.analysis = adminCache.admins = adminCache.managers = adminCache.logs = adminCache.usage = null;
+  adminCache.members = adminCache.analysis = adminCache.admins = adminCache.managers = adminCache.logs = adminCache.usage = adminCache.consents = null;
   analysisMemo.key = analysisMemo.source = null;
   analysisMemo.rows = [];
   memberFilter = "";
-  memberStatusFilter = "all"; highRateOnly = false;
+  memberStatusFilter = "all"; highRateOnly = false; adFilter = "all"; memberPage = 1;
   managerFilter = "all";
   try { sessionStorage.removeItem(adminFlag); } catch {}
   document.body.classList.remove("admin-mode","role-master","viewing-member","gated");

@@ -1461,7 +1461,8 @@ begin
     select coalesce(c.uid, a.uid), c.ver, coalesce(a.ads, false), a.at
     from (select mc.user_id as uid, max(mc.policy_version) as ver from public.member_consents mc group by mc.user_id) c
     full join (select distinct on (ma.user_id) ma.user_id as uid, ma.ads, ma.changed_at as at
-               from public.member_ad_consents ma order by ma.user_id, ma.id desc) a on a.uid = c.uid;
+               from public.member_ad_consents ma order by ma.user_id, ma.id desc) a on a.uid = c.uid
+    order by 1;
 end;
 $$;
 revoke execute on function public.admin_consents() from public, anon;
