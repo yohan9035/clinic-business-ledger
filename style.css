@@ -150,3 +150,4 @@ nav a.navguide{display:flex;align-items:center;gap:11px;color:var(--muted);paddi
 .consentbox{display:grid;gap:10px}.consentbox[hidden]{display:none}.consent small{display:block;margin-top:2px;font-size:12px;line-height:1.5;color:var(--muted)}.consentdialog{width:min(460px,94vw)}.consentdialog .consent input{padding:0}
 .policynotice{margin:0;padding:9px 16px;background:#fff8e6;border-bottom:1px solid #f0dfb0;color:#5c4400;font-size:13px;line-height:1.5;text-align:center}.policynotice[hidden]{display:none}.policynotice a{color:#1d6fc0}
 .signed-out #gate{display:none}
+.consentmore{margin:4px 0 0 24px;font-size:12px;color:var(--muted)}.consentmore summary{cursor:pointer;width:max-content;text-decoration:underline;text-underline-offset:3px}.consentmore ul{margin:6px 0 0;padding:10px 12px 10px 26px;border-radius:8px;background:#f4f6fb;line-height:1.6}.consentmore b{color:#24324a;margin-right:4px}

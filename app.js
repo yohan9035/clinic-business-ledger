@@ -2068,8 +2068,14 @@ const POLICY_VERSION = "2027-01-06";
 const newRules = () => Date.now() >= Date.parse(POLICY_VERSION + "T00:00:00+09:00");
 const oldConsentItem = '<label class="consent"><input type="checkbox" data-required><span><a href="terms-20261215.html" target="_blank">이용약관</a>과 <a href="privacy-20261230.html" target="_blank">개인정보 처리방침</a>(국외 이전 포함)에 동의합니다. <em>(필수)</em></span></label>';
 const consentItems = (member = false) => `<label class="consent"><input type="checkbox" data-required><span><a href="terms.html" target="_blank">이용약관</a>과 <a href="privacy.html" target="_blank">개인정보 처리방침</a>(국외 이전 포함)에 동의합니다. <em>(필수)</em></span></label>
-  <label class="consent"><input type="checkbox" data-required><span>택스닥터가 내 <b>매출과 소득률</b>을 알게 되고, 그 내용을 바탕으로 <b>상담</b>을 진행하는 것에 동의합니다. <em>(필수)</em><small>항목: 입력한 매출·비용·소득률, 상호, 이름, 연락처 · 보유 기간: 회원 탈퇴 시까지 · ${member?"동의하지 않을 수 있습니다.":"동의하지 않을 수 있으나, 이 경우 가입할 수 없습니다."}</small></span></label>
-  <label class="consent"><input type="checkbox" data-required><span>택스닥터가 내 소득률을 참고해 <b>비용 준비 안내자료</b>를 보내는 것에 동의합니다. <em>(필수)</em><small>세무기장 등 유료 업무를 권하는 광고는 보내지 않습니다.</small></span></label>`;
+  <div><label class="consent"><input type="checkbox" data-required><span>입력하신 정보는 택스닥터가 소득률 안내와 상담에 활용할 수 있습니다. <em>(필수 동의)</em></span></label>
+  <details class="consentmore"><summary>자세히 보기</summary><ul>
+    <li><b>활용 정보</b> 입력하신 매출·비용과 소득률, 상호, 이름, 연락처</li>
+    <li><b>활용 목적</b> 소득률 안내, 상담, 소득률이 높을 때 비용 준비 안내자료 발송</li>
+    <li><b>보유 기간</b> 회원 탈퇴 시까지</li>
+    <li>세무기장 등을 권하는 광고는 보내지 않습니다.</li>
+    <li>${member?"동의하지 않으실 수 있습니다.":"동의하지 않으실 수 있지만, 서비스에 필요한 항목이라 가입이 어렵습니다."}</li>
+  </ul></details></div>`;
 const requiredChecked = box => [...box.querySelectorAll("[data-required]")].every(c => c.checked);
 async function saveConsent(){
   const {error} = await db.rpc("save_consent",{policy_version:POLICY_VERSION});
