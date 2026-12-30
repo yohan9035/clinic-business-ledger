@@ -147,3 +147,6 @@ nav a.navguide{display:flex;align-items:center;gap:11px;color:var(--muted);paddi
 .vathalves{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .vatcheck .checkline,.vatgroup h4,.vatgroup .hint,.vatsum,.vatdeduct .hint,.vatdeduct .lab,.vatdeduct small{word-break:keep-all}
 .vatnew{display:flex;gap:9px;align-items:center;margin-top:12px;font-size:14.5px;font-weight:600;cursor:pointer;word-break:keep-all}.vatnew input{width:18px;height:18px;flex:none;accent-color:#1c2f96}.vatnotice p{margin-top:5px}
+.consentbox{display:grid;gap:10px}.consentbox[hidden]{display:none}.consent small{display:block;margin-top:2px;font-size:12px;line-height:1.5;color:var(--muted)}.consent em.optional{color:var(--muted)}.consentdialog{width:min(460px,94vw)}.consentdialog .consent input{padding:0}
+.policynotice{margin:0;padding:9px 16px;background:#fff8e6;border-bottom:1px solid #f0dfb0;color:#5c4400;font-size:13px;line-height:1.5;text-align:center}.policynotice[hidden]{display:none}.policynotice a{color:#1d6fc0}
+.signed-out #gate{display:none}
