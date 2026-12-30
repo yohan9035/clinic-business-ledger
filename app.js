@@ -2948,18 +2948,17 @@ async function withdrawAccount(){
   await db.auth.signOut({scope:"local"});
   leaveApp();
 }
-// ---------- 설정 메뉴 (이름 · 비밀번호 · 2단계 인증) ----------
+// ---------- 설정 메뉴 (이름 · 비밀번호 · 2단계 인증 · 상담·안내 수신) ----------
+// 상담·안내 수신(선택 동의) 줄은 #adsSettings 버튼이 숨겨져 있는 동안(새 약관 적용 전) 함께 숨는다
 const setDialog = document.querySelector("#settingsDialog");
-document.querySelector("#openSettings").addEventListener("click",async()=>{
-  const state = document.querySelector("#setOtpState");
-  state.textContent = "";
-  state.classList.remove("on");
+const setState = (id,text,on=false)=>{ const el=document.querySelector(id); el.textContent=text; el.classList.toggle("on",on); };
+document.querySelector("#openSettings").addEventListener("click",()=>{
+  setState("#setOtpState","");
+  setState("#setAdsState","");
   setDialog.showModal();
-  try {
-    const on = await hasOtp();
-    state.textContent = on ? "사용 중" : "사용 안 함";
-    state.classList.toggle("on",on);
-  } catch {}
+  hasOtp().then(on=>setState("#setOtpState",on?"사용 중":"사용 안 함",on)).catch(()=>{});
+  if(!adminRole && !document.querySelector("#adsSettings").hidden)
+    Promise.resolve(db.rpc("my_consent")).then(({data:mine,error})=>{ if(!error) setState("#setAdsState",mine?.ads===true?"받는 중":"받지 않음",mine?.ads===true); }).catch(()=>{});
 });
 // 항목을 누르면 설정 창을 닫고 해당 창을 연다 (창이 겹치지 않게 먼저 닫음)
 setDialog.addEventListener("click",event=>{
