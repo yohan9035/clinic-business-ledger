@@ -2314,6 +2314,7 @@ const captchaWidgets = {};
 // 로그인·가입 등 요청 직전에 호출: 확인 토큰을 받아 돌려줌 (토큰은 한 번만 쓸 수 있음)
 async function captchaToken(boxId){
   if(!captchaKey) return undefined;
+  if(boxId === "authCaptcha") earlyCaptcha = null;    // 같은 칸에서 새로 확인하면 미리 받아 둔 것은 못 쓴다
   const ts = await loadTurnstile();
   const box = document.getElementById(boxId);
   box.hidden = false;
@@ -2331,6 +2332,35 @@ async function captchaToken(boxId){
   } else ts.reset(captchaWidgets[boxId]);
   ts.execute(captchaWidgets[boxId]);
   return withTimeout(token, 120000);
+}
+// 로그인 버튼을 누른 뒤 기다리지 않도록, 로그인 칸을 쓰기 시작할 때 확인을 미리 받아 둔다
+let earlyCaptcha = null;    // {token: Promise, at: 받은 시각}
+const EARLY_CAPTCHA_LIMIT = 4*60*1000;    // 토큰은 5분 동안만 쓸 수 있다
+function prepareLoginCaptcha(){
+  if(!captchaKey || !db || authSubmit.disabled || (authMode !== "login" && authMode !== "admin")) return;
+  if(earlyCaptcha && !(earlyCaptcha.at && Date.now()-earlyCaptcha.at > EARLY_CAPTCHA_LIMIT)) return;
+  const early = {token:captchaToken("authCaptcha"),at:0};
+  earlyCaptcha = early;
+  early.token.then(()=>{ early.at = Date.now(); },()=>{ if(earlyCaptcha === early) earlyCaptcha = null; });
+}
+// 미리 받아 둔 확인이 있으면 한 번만 쓰고, 없거나 오래됐으면 새로 받는다
+async function loginCaptcha(){
+  const early = earlyCaptcha;
+  earlyCaptcha = null;
+  if(early){
+    try {
+      const token = await early.token;
+      if(Date.now()-early.at < EARLY_CAPTCHA_LIMIT) return {token,early:true};
+    } catch {}
+  }
+  return {token:await captchaToken("authCaptcha"),early:false};
+}
+async function signInWithCaptcha(email,password){
+  const captcha = await loginCaptcha();
+  const result = await db.auth.signInWithPassword({email,password,options:{captchaToken:captcha.token}});
+  // 미리 받은 확인을 서버가 받아 주지 않으면 새로 받아 한 번만 다시 시도
+  if(captcha.early && /captcha/i.test(String(result.error?.message || ""))) return db.auth.signInWithPassword({email,password,options:{captchaToken:await captchaToken("authCaptcha")}});
+  return result;
 }
 function koreanError(error){
   const text = String(error?.message || error || "");
@@ -2352,6 +2382,8 @@ if(/[?&]admin(=|&|$)/.test(location.search)){
   setAuthMode("admin");
   try { history.replaceState(null, "", location.pathname + location.hash); } catch {}
 }
+authForm.addEventListener("focusin",prepareLoginCaptcha);
+authForm.addEventListener("input",prepareLoginCaptcha);
 authForm.addEventListener("submit",async event=>{
   event.preventDefault();
   signedOutNotice = "";
@@ -2373,9 +2405,9 @@ authForm.addEventListener("submit",async event=>{
     if(authMode === "login" || authMode === "admin"){
       try { sessionStorage.setItem(adminFlag, authMode === "admin" ? "1" : ""); } catch {}
       claimPending = true;
-      const {error} = await db.auth.signInWithPassword({email,password,options:{captchaToken:await captchaToken("authCaptcha")}});
+      const {error} = await signInWithCaptcha(email,password);
       if(error) throw error;
-      showAuthMessage("");
+      showAuthMessage("로그인하는 중…", true);
     } else if(authMode === "signup"){
       const {data:result,error} = await db.auth.signUp({email,password,options:{emailRedirectTo:pageAddress,captchaToken:await captchaToken("authCaptcha"),data:consentData}});
       if(error) throw error;
@@ -2433,7 +2465,7 @@ async function claimSession(){
       if(error.hint === "partner_active" || /사용 중입니다/.test(error.message || "")) return error.message;
       return;
     }
-    await withTimeout(db.auth.signOut({scope:"others"}));   // 다른 기기의 로그인 유지 토큰을 끊는다
+    db.auth.signOut({scope:"others"}).catch(()=>{});   // 다른 기기의 로그인 유지 토큰을 끊는다 (결과는 기다리지 않음)
   } catch {}
 }
 async function stillCurrentSession(){
@@ -2503,12 +2535,15 @@ async function startSession(){
 function wantsAdmin(){
   try { return sessionStorage.getItem(adminFlag) === "1"; } catch { return false; }
 }
-async function enterAdmin(account){
+async function enterAdmin(account, sessionStarted = false){
   const seq = ++enterSeq;
   user = account;
-  if(!(await startSession())) return;
+  if(!sessionStarted && !(await startSession())) return;
   if(seq !== enterSeq) return;
   showAuthMessage("관리자 권한을 확인하는 중…", true);
+  // 권한, OTP 등록 여부, 이름을 한꺼번에 묻는다
+  const otpRequest = hasOtp().catch(()=>true);
+  const meRequest = adminCall("admin_me").then(rows=>({me:rows?.[0] || null}),()=>({me:null,failed:true}));
   let role = null;
   try { role = await withTimeout(adminCall("admin_role")); }
   catch(error){ if(error?.message === "timeout") return enterStalled(seq); role = null; }
@@ -2525,11 +2560,8 @@ async function enterAdmin(account){
   adminRole = role;
   authPassword.value = "";
   showAuthMessage("");
-  let otpReady = true;
-  try { otpReady = await hasOtp(); } catch {}
-  if(!otpReady){ showOtpGate(account,"enroll"); return; }
-  let me = null, meFailed = false;
-  try { me = (await adminCall("admin_me"))?.[0] || null; } catch { me = null; meFailed = true; }
+  if(!(await otpRequest)){ showOtpGate(account,"enroll"); return; }
+  const {me,failed:meFailed} = await meRequest;
   if(user?.id !== account.id) return;
   adminName = String(me?.name || "").trim();
   // 이름을 이미 저장했는데 잠깐 못 불러온 경우에는 이름을 다시 묻지 않음
@@ -2917,18 +2949,24 @@ async function enterApp(account){
   if(user?.id === account.id && !claimPending) return;
   if(!(await otpCheck(account))) return;
   if(wantsAdmin()) return enterAdmin(account);
+  const seq = ++enterSeq;
+  user = account;
+  // 이 기기 등록과 관리자 여부 확인을 함께 진행한다
+  const sessionRequest = startSession();
   // 관리자 계정은 일반 로그인으로 들어와도 사업장 정보를 묻지 않고 관리자 모드로 연다
   let adminAs = null;
   try { adminAs = (await withTimeout(db.rpc("admin_role"), 8000))?.data ?? null; } catch {}
+  if(!(await sessionRequest)) return;
+  if(seq !== enterSeq || user?.id !== account.id) return;
   if(adminAs === "master" || adminAs === "viewer"){
     try { sessionStorage.setItem(adminFlag, "1"); } catch {}
-    return enterAdmin(account);
+    return enterAdmin(account, true);
   }
-  const seq = ++enterSeq;
-  user = account;
-  if(!(await startSession())) return;
-  if(seq !== enterSeq) return;
   showAuthMessage("회원 정보를 확인하는 중…", true);
+  // 가계부도 함께 불러 둔다 (승인된 회원만 서버가 내준다)
+  const early = {joint:fetchJoint(),ledger:fetchLedger(account.id)};
+  early.joint.catch(()=>{});
+  early.ledger.catch(()=>{});
   let profile = null, profileError = null;
   try {
     ({data:profile,error:profileError} = await withTimeout(db.from("profiles")
@@ -2949,21 +2987,27 @@ async function enterApp(account){
     return;
   }
   myProfile = profile;
-  await loadLedger(account);
+  await loadLedger(account,early);
 }
-async function loadLedger(account){
+const fetchJoint = () => withTimeout(db.rpc("my_joint"));
+const fetchLedger = owner => withTimeout(db.from("ledgers").select("data,updated_at").eq("user_id",owner).maybeSingle());
+async function loadLedger(account,early){
   const seq = enterSeq;
   document.body.classList.remove("gated");
   showAuthMessage("가계부를 불러오는 중…", true);
   let row = null, error = null;
   joint = null; jointBase = null; jointSnapshot = "";
   try {
-    const {data:j, error:jError} = await withTimeout(db.rpc("my_joint"));
+    const {data:j, error:jError} = await (early?.joint ?? fetchJoint());
     if(!jError && isObject(j) && j.owner) joint = j;
   } catch {}
   if(seq !== enterSeq) return;
   const ledgerOwner = joint ? joint.owner : account.id;
-  try { ({data:row,error} = await withTimeout(db.from("ledgers").select("data,updated_at").eq("user_id",ledgerOwner).maybeSingle())); }
+  try {
+    if(early && !joint) ({data:row,error} = await early.ledger);
+    // 미리 부른 것이 비었거나 실패하면 다시 확인한다 (있는 장부를 빈 장부로 덮어쓰지 않도록)
+    if(!row) ({data:row,error} = await fetchLedger(ledgerOwner));
+  }
   catch { return enterStalled(seq); }
   if(seq !== enterSeq) return;
   if(user?.id !== account.id) return;
