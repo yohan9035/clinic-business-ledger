@@ -943,10 +943,10 @@ function shareCard(){
 }
 const SHARE_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>`;
 function shareDialogHtml(){
-  return `<form method="dialog" class="sharehead"><span class="shareicon">${SHARE_ICON}</span><div><h2 id="shareTitle">동료 원장님께 알려주기</h2><p>누르면 소개 문구와 주소가 함께 복사돼요. 대화방에 붙여넣기만 하세요.</p></div><button class="shareclose" aria-label="닫기">×</button></form>
+  return `<form method="dialog" class="sharehead"><span class="shareicon">${SHARE_ICON}</span><div><h2 id="shareTitle">동료 원장님께 알려주기</h2><p>누르면 소개 문구와 주소가 복사되고 카카오톡이 열려요. 대화방에 붙여넣기만 하세요.</p></div><button class="shareclose" aria-label="닫기">×</button></form>
     <div class="sharepreview" aria-label="보내질 메시지 미리보기"><p class="sharebubble">${SHARE_TEXT}<br><span class="shareurl">${SHARE_URL}</span></p>
       <div class="sharelinkcard"><img src="assets/taxdoctor-logo.jpg" alt="" width="40" height="39"><div><strong>택스차트</strong><span>세후소득 시뮬레이터 · taxchart.kr</span></div></div></div>
-    <div class="shareactions"><button class="primary sharebig" type="button" data-share-send>${SHARE_ICON}복사해서 카카오톡·문자로 보내기</button></div>
+    <div class="shareactions"><button class="kakaobtn sharekakao" type="button" data-share-send="kakao"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4C7 4 3 7.1 3 11c0 2.5 1.7 4.7 4.2 5.9l-.9 3.3c-.1.3.3.6.6.4l3.9-2.6c.4 0 .8.1 1.2.1 5 0 9-3.1 9-7S17 4 12 4z" fill="currentColor" stroke="none"/></svg>복사하고 카카오톡 열기</button>${isMobileDevice()?`<button class="soft sharesms" type="button" data-share-send="sms">문자로 보내기</button>`:""}</div>
     <p class="sharemsg" id="shareMsg" role="status"></p>
     <p class="sharenote">🔒 원장님의 장부 금액이나 개인정보는 전혀 담기지 않아요.</p>`;
 }
@@ -961,6 +961,8 @@ function shareTaxchart(){
   d.innerHTML = shareDialogHtml();
   if(!d.open) d.showModal();
 }
+function isMobileDevice(){ return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)); }
+function shareNotice(msg, text, ok=true){ msg.textContent = text; msg.className = ok ? "sharemsg ok" : "sharemsg warn"; }
 async function shareDialogClick(event){
   const d = event.currentTarget;
   if(event.target === d){ d.close(); return; } // 바깥(배경) 클릭 시 닫기
@@ -968,22 +970,31 @@ async function shareDialogClick(event){
   if(!button) return;
   const msg = d.querySelector("#shareMsg");
   const text = `${SHARE_TEXT}\n${SHARE_URL}`;
-  // 1) 항상 먼저 복사 (공유 창이 문구를 빠뜨려도 붙여넣기로 보낼 수 있게)
+  // 1) 항상 먼저 복사 (버튼을 누른 순간에 해야 브라우저가 허용함)
   let copied = Promise.resolve(false);
   try { copied = navigator.clipboard.writeText(text).then(()=>true,()=>false); } catch {}
-  // 2) 휴대폰 등 공유 창이 있으면 바로 연다. 주소를 url로 따로 넘기면 카카오톡이 문구를 버리므로 text 하나로 넘긴다.
-  if(typeof navigator.share === "function"){
-    msg.textContent = "✓ 소개 문구와 주소를 복사했어요. 보낼 앱을 고르고, 문구가 비어 있으면 대화창에 붙여넣기 해 주세요.";
-    msg.className = "sharemsg ok";
-    try { await navigator.share({text}); return; }
-    catch(error){ if(error?.name === "AbortError") return; }
+  if(button.dataset.shareSend === "sms"){
+    // 문자 앱을 문구가 채워진 상태로 연다 (iOS는 sms:&body=, 그 밖은 sms:?body=)
+    const sep = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) ? "&" : "?";
+    location.href = `sms:${sep}body=${encodeURIComponent(text)}`;
+    if(await copied) shareNotice(msg, "✓ 소개 문구와 주소를 복사했어요. 문자 앱에 문구가 없으면 붙여넣기 해 주세요.");
+    return;
   }
-  if(await copied){
-    msg.textContent = "✓ 소개 문구와 주소를 복사했어요. 카카오톡이나 문자 대화창을 열고 붙여넣기(길게 누르기 또는 Ctrl+V)만 하시면 됩니다.";
-    msg.className = "sharemsg ok";
-  } else {
-    prompt("아래 내용을 복사해 카카오톡이나 문자로 보내 주세요.", text);
-  }
+  // 2) 카카오톡 앱 열기. 앱이 열리면 화면이 가려지므로 그걸로 열렸는지 판단한다.
+  const ok = await copied;
+  if(!ok){ prompt("아래 내용을 복사해 카카오톡으로 보내 주세요.", text); }
+  shareNotice(msg, "✓ 소개 문구와 주소를 복사했어요. 카카오톡에서 보낼 대화방을 열고 붙여넣기(길게 누르기 또는 Ctrl+V) 하세요.");
+  let left = false;
+  const onHide = () => { if(document.hidden) left = true; };
+  const onBlur = () => { left = true; };
+  document.addEventListener("visibilitychange", onHide);
+  window.addEventListener("blur", onBlur);
+  location.href = "kakaotalk://launch";
+  setTimeout(() => {
+    document.removeEventListener("visibilitychange", onHide);
+    window.removeEventListener("blur", onBlur);
+    if(!left) shareNotice(msg, "카카오톡이 열리지 않았어요. 이 기기에 카카오톡이 없을 수 있어요. 문구는 복사됐으니 카카오톡이나 문자 대화창에 붙여넣기 해 주세요.", false);
+  }, 2000);
 }
 // ---------- 담당자에게 감가상각 잔액 입력 요청 (문구 복사 + 카카오톡 채널) ----------
 const KAKAO_CHAT_URL = "https://pf.kakao.com/_LisPT/chat";
