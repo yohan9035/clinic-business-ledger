@@ -162,3 +162,4 @@ nav a.navguide{display:flex;align-items:center;gap:11px;color:var(--muted);paddi
 .setrow:has(button[hidden]),body.admin-mode .setrow.memberrow{display:none}
 .setstate{font-style:normal;font-size:13px;font-weight:600;color:var(--muted);margin-left:4px}.setstate.on{color:#1c2f96}
 @media(max-width:480px){.setdialog{padding:18px 18px 8px}.setrow{flex-direction:column;align-items:stretch;gap:10px}}
+.setfoot{border-top:1px solid var(--line);padding:10px 0 4px;text-align:right}.setfoot .withdraw{color:#6b768c}.setfoot .withdraw:hover{color:#a03932}body.admin-mode .setfoot{display:none}

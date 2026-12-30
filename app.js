@@ -3093,7 +3093,7 @@ document.querySelector("#openSettings").addEventListener("click",()=>{
 });
 // 항목을 누르면 설정 창을 닫고 해당 창을 연다 (창이 겹치지 않게 먼저 닫음)
 setDialog.addEventListener("click",event=>{
-  if(event.target === setDialog || event.target.closest("[data-set-close],.setrow button")) setDialog.close();
+  if(event.target === setDialog || event.target.closest("[data-set-close],.setrow button,#withdraw")) setDialog.close();
 },true);
 // ---------- 비밀번호 변경 ----------
 const pwDialog = document.querySelector("#pwDialog");
