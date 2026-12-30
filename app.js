@@ -2073,7 +2073,7 @@ const adsDetails = `<ul>
     <li><b>활용 정보</b> 입력하신 매출·비용과 소득률, 상호, 이름, 연락처</li>
     <li><b>보내는 방법</b> 전화, 문자, 이메일, 카카오톡</li>
     <li><b>보유 기간</b> 동의 철회 또는 회원 탈퇴 시까지</li>
-    <li>동의하지 않아도 서비스를 그대로 이용할 수 있고, 동의한 뒤에도 "상담·안내 수신 설정"에서 언제든지 끌 수 있습니다.</li>
+    <li>동의하지 않아도 서비스를 그대로 이용할 수 있고, 동의한 뒤에도 설정 메뉴의 "상담·안내 수신 설정"에서 언제든지 끌 수 있습니다.</li>
   </ul>`;
 const consentItems = (member = false) => `<label class="consent consentall"><input type="checkbox" data-all><span>전체 동의합니다<small>선택 항목까지 모두 동의합니다.</small></span></label>
   <label class="consent"><input type="checkbox" data-required><span><em>(필수)</em> <a href="terms.html" target="_blank">이용약관</a>과 <a href="privacy.html" target="_blank">개인정보 처리방침</a>(국외 이전 포함)에 동의합니다.</span></label>
