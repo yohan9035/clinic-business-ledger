@@ -2764,7 +2764,7 @@ async function otpDialogSubmit(event){
     openOtpDialog();
   } catch(error){ otpMsg(error.message); button.disabled = false; }
 }
-document.querySelector("#otpSettings")?.addEventListener("click",openOtpDialog);
+document.querySelector("#otpSettings")?.addEventListener("click",()=>openOtpDialog());
 // 마스터: 회원·관리자의 OTP 초기화 (휴대폰 분실 등)
 async function resetOtp(email){
   if(!confirm(`${email} 계정의 2단계 인증(구글 OTP)을 초기화할까요?\n본인 확인을 마친 경우에만 진행하세요.`)) return;
@@ -2883,6 +2883,7 @@ async function signOutHere(){
   } catch {}
 }
 function leaveApp(){
+  document.querySelector("#settingsDialog").close();
   user = null;
   joint = null; jointBase = null; jointSnapshot = "";
   adminRole = null;
@@ -2947,6 +2948,23 @@ async function withdrawAccount(){
   await db.auth.signOut({scope:"local"});
   leaveApp();
 }
+// ---------- 설정 메뉴 (이름 · 비밀번호 · 2단계 인증) ----------
+const setDialog = document.querySelector("#settingsDialog");
+document.querySelector("#openSettings").addEventListener("click",async()=>{
+  const state = document.querySelector("#setOtpState");
+  state.textContent = "";
+  state.classList.remove("on");
+  setDialog.showModal();
+  try {
+    const on = await hasOtp();
+    state.textContent = on ? "사용 중" : "사용 안 함";
+    state.classList.toggle("on",on);
+  } catch {}
+});
+// 항목을 누르면 설정 창을 닫고 해당 창을 연다 (창이 겹치지 않게 먼저 닫음)
+setDialog.addEventListener("click",event=>{
+  if(event.target === setDialog || event.target.closest("[data-set-close],.setrow button")) setDialog.close();
+},true);
 // ---------- 비밀번호 변경 ----------
 const pwDialog = document.querySelector("#pwDialog");
 const pwMessage = (text,ok=false)=>{ const box=document.querySelector("#pwMessage"); box.textContent=text; box.classList.toggle("ok",ok); };
