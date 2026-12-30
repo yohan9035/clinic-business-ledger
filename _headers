@@ -1,0 +1,9 @@
+# Cloudflare가 모든 화면에 붙이는 브라우저 보호 설정입니다. (이 파일 자체는 공개되지 않습니다)
+# 스크립트·연결 허용 목록은 index.html의 Content-Security-Policy에 있습니다. 여기서는 다른 사이트가 틀(iframe)에 넣는 것만 막습니다.
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()

@@ -15,13 +15,15 @@ const blank = {name:"",amount:""};
 const view = document.querySelector("#view");
 const yearSelect = document.querySelector("#year");
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+// 저장된 장부의 칸 수가 비정상적으로 커도 화면이 멈추지 않게 하는 상한 (한 달·항목별 칸 수, 정기결제 수, 한 달 자산 수)
+const MAX_ROWS = 500, MAX_RULES = 1000;
 // Fill in missing parts so older or damaged saved data cannot break the page.
 function normalize(raw){
   const source = isObject(raw) ? raw : {};
   return {
     vat: isObject(source.vat) ? source.vat : {},
     entries: isObject(source.entries) ? source.entries : {},
-    rules: Array.isArray(source.rules) ? source.rules.filter(isObject) : [],
+    rules: Array.isArray(source.rules) ? source.rules.filter(isObject).slice(0,MAX_RULES) : [],
     tax: isObject(source.tax) ? source.tax : {},
     carryAssets: Array.isArray(source.carryAssets) ? source.carryAssets.filter(isObject) : [],
     depResets: isObject(source.depResets) ? source.depResets : {},
@@ -152,17 +154,17 @@ function recurring(y,m,i){
 }
 function entryCount(y,m,type){
   const monthEntries=data.entries[key(y,m)];
-  let count=Math.max(types[type].count,monthEntries?.counts?.[type] ?? 0);
+  let count=Math.max(types[type].count,numeric(monthEntries?.counts?.[type]));
   for(const slot of Object.keys(monthEntries?.[type] ?? {})){
-    count=Math.max(count,Number(slot)+1);
+    count=Math.max(count,numeric(slot)+1);
   }
   if(type==="transfer"){
     const time=stamp(y,m);
     for(const rule of data.rules){
-      if(rule.start<=time && (rule.end===null || time<=rule.end)) count=Math.max(count,rule.slot+1);
+      if(rule.start<=time && (rule.end===null || time<=rule.end)) count=Math.max(count,numeric(rule.slot)+1);
     }
   }
-  return count;
+  return Math.min(count,MAX_ROWS);
 }
 function field(y,m,type,i){
   const rule = type==="transfer" ? recurring(y,m,i) : undefined;
@@ -385,7 +387,7 @@ const assetMethods = {card:"카드",transfer:"계좌이체"};
 const newAsset = () => ({name:"",amount:"",method:"card",life:"5"});
 function assetList(y,m){
   const list=data.entries[key(y,m)]?.assets;
-  return Array.isArray(list) ? list : [];
+  return Array.isArray(list) ? list.slice(0,MAX_ROWS) : [];
 }
 // Yearly depreciation for one asset: first year prorated from the purchase month,
 // then the declining-balance rate on the remaining book value. When the remainder
@@ -445,7 +447,7 @@ function allAssets(){
   for(const [k,values] of Object.entries(data.entries)){
     const match=/^(\d+)-(\d+)$/.exec(k);
     if(!match || !Array.isArray(values?.assets)) continue;
-    values.assets.forEach((asset,i)=>{
+    values.assets.slice(0,MAX_ROWS).forEach((asset,i)=>{
       if(isObject(asset) && numeric(asset.amount)>0) found.push({asset,index:i,y:+match[1],m:+match[2]});
     });
   }
@@ -2451,6 +2453,7 @@ async function forceLogout(message){
   signedOutError = "";
   signedOutWarning = message;
   try { document.querySelector("#pwDialog").close(); } catch {}
+  try { document.querySelector("#wdDialog").close(); } catch {}
   try { await withTimeout(db.rpc("release_session"), 3000); } catch {}
   await db.auth.signOut({scope:"local"});      // 이 기기만 로그아웃 (새로 로그인한 기기는 유지)
   leaveApp();
@@ -3070,25 +3073,73 @@ if(linkParams.get("error") || linkParams.get("error_code")){
     ? "메일 링크가 만료되었거나 이미 사용되었습니다. 다시 요청해 주세요."
     : "메일 링크를 처리하지 못했습니다. 다시 시도해 주세요.");
 }
+// ---------- 회원 탈퇴 ----------
+// '탈퇴' 입력과 비밀번호(OTP를 쓰는 계정은 OTP도)를 다시 확인한다. 서버도 최근 10분 안에 비밀번호로 로그인했는지 검사한다.
+const wdDialog = document.querySelector("#wdDialog");
+const wdOtpRow = document.querySelector("#wdOtpRow");
+const wdMessage = text=>{ document.querySelector("#wdMessage").textContent=text; };
+let wdNeedsLogin = false;   // 비밀번호는 다시 확인했지만 OTP나 기기 등록을 마치지 못한 상태
 document.querySelector("#withdraw").addEventListener("click",()=>withdrawAccount());
 async function withdrawAccount(){
-  const answer = prompt("탈퇴하면 계정과 모든 가계부 기록이 영구 삭제되며 되돌릴 수 없습니다.\n계속하려면 '탈퇴'라고 입력하세요.");
-  if(answer === null) return;
-  if(answer.trim() !== "탈퇴"){ alert("'탈퇴'라고 정확히 입력해야 탈퇴됩니다."); return; }
-  clearTimeout(saveTimer);
-  dirty = false;
-  setStatus("탈퇴 처리 중…");
-  const {error} = await db.rpc("delete_my_account");
-  if(error){
-    setStatus("탈퇴 실패 · 잠시 후 다시 시도하세요");
-    alert("탈퇴를 처리하지 못했습니다. (" + error.message + ")");
-    return;
-  }
-  try { localStorage.removeItem(storageKey); } catch {}
-  signedOutNotice = "탈퇴가 완료되었습니다. 그동안 이용해 주셔서 감사합니다.";
-  await db.auth.signOut({scope:"local"});
-  leaveApp();
+  document.querySelector("#wdForm").reset();
+  wdMessage("");
+  wdNeedsLogin = false;
+  wdOtpRow.hidden = true;
+  wdDialog.showModal();
+  document.querySelector("#wdPassword").focus();
+  try { wdOtpRow.hidden = !(await hasOtp()); } catch {}
 }
+document.querySelector("#wdCancel").addEventListener("click",()=>wdDialog.close());
+// 처리 중에는 Esc로 닫히지 않게 함
+wdDialog.addEventListener("cancel",event=>{ if(document.querySelector("#wdSubmit").disabled) event.preventDefault(); });
+wdDialog.addEventListener("close",()=>{
+  document.querySelector("#wdForm").reset();
+  if(wdNeedsLogin && user) forceLogout("탈퇴를 취소했습니다. 안전을 위해 로그아웃했으니 다시 로그인해 주세요.");
+  wdNeedsLogin = false;
+});
+document.querySelector("#wdForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const password=document.querySelector("#wdPassword").value;
+  const code=document.querySelector("#wdOtp").value.replace(/\D/g,"");
+  if(!password) return wdMessage("비밀번호를 입력해 주세요.");
+  if(document.querySelector("#wdWord").value.trim()!=="탈퇴") return wdMessage("확인 칸에 '탈퇴'라고 정확히 입력해 주세요.");
+  const buttons=wdDialog.querySelectorAll("button");
+  buttons.forEach(b=>{ b.disabled=true; });
+  wdMessage("확인하는 중…");
+  try {
+    const needOtp = !wdOtpRow.hidden || await hasOtp();
+    if(needOtp && !/^\d{6}$/.test(code)){
+      wdOtpRow.hidden = false;
+      throw new Error("구글 OTP 앱의 6자리 숫자를 입력해 주세요.");
+    }
+    // 아직 저장하지 않은 입력이 있으면 먼저 저장 (탈퇴를 취소하거나 실패해도 남도록)
+    if(dirty) await flush();
+    const {error:signError}=await db.auth.signInWithPassword({email:user.email,password,options:{captchaToken:await captchaToken("wdCaptcha")}});
+    if(signError) throw new Error(/invalid login/i.test(signError.message)?"비밀번호가 맞지 않습니다.":koreanError(signError));
+    wdNeedsLogin = true;
+    if(needOtp) await verifyOtp(code);
+    const blocked = await claimSession();
+    if(blocked) throw new Error(blocked);
+    if(!(await stillCurrentSession())) throw new Error("이 기기를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+    wdNeedsLogin = false;
+    const {error}=await db.rpc("delete_my_account");
+    if(error) throw new Error("탈퇴를 처리하지 못했습니다. (" + error.message + ")");
+    clearTimeout(saveTimer);
+    dirty = false;
+    try { localStorage.removeItem(storageKey); } catch {}
+    wdDialog.close();
+    signedOutError = "";
+    signedOutWarning = "";
+    signedOutNotice = "탈퇴가 완료되었습니다. 그동안 이용해 주셔서 감사합니다.";
+    await db.auth.signOut({scope:"local"});
+    leaveApp();
+  } catch(error){
+    const text=String(error?.message||error);
+    wdMessage(/^[가-힣]/.test(text)?text:koreanError(error));
+  } finally {
+    buttons.forEach(b=>{ b.disabled=false; });
+  }
+});
 // ---------- 설정 메뉴 (이름 · 비밀번호 · 2단계 인증 · 상담·안내 수신) ----------
 // 상담·안내 수신(선택 동의) 줄은 #adsSettings 버튼이 숨겨져 있는 동안(새 약관 적용 전) 함께 숨는다
 const setDialog = document.querySelector("#settingsDialog");

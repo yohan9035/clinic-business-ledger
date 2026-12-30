@@ -39,4 +39,14 @@
 <div id="pwCaptcha" class="captchabox" hidden></div><p id="pwMessage" class="auth-message" role="alert"></p>
 <div class="pwbuttons"><button type="button" class="soft" id="pwCancel">취소</button><button type="submit" class="primary" id="pwSubmit">변경하기</button></div>
 </form></dialog>
+<dialog id="wdDialog" class="pwdialog" aria-labelledby="wdTitle"><form id="wdForm" novalidate>
+<h2 id="wdTitle">회원 탈퇴</h2>
+<p class="hint">탈퇴하면 계정과 모든 가계부 기록이 <b>영구 삭제되며 되돌릴 수 없습니다.</b> 본인 확인을 위해 비밀번호를 다시 입력해 주세요.</p>
+<label>비밀번호<input type="password" id="wdPassword" autocomplete="current-password"></label>
+<label id="wdOtpRow" hidden>구글 OTP 6자리<input id="wdOtp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"></label>
+<label>확인을 위해 '탈퇴'라고 입력하세요<input type="text" id="wdWord" autocomplete="off" placeholder="탈퇴"></label>
+<p class="hint">비밀번호를 잊으셨다면 로그아웃한 뒤 로그인 화면의 '비밀번호를 잊으셨나요?'에서 새로 정한 다음 탈퇴해 주세요.</p>
+<div id="wdCaptcha" class="captchabox" hidden></div><p id="wdMessage" class="auth-message" role="alert"></p>
+<div class="pwbuttons"><button type="button" class="soft" id="wdCancel">취소</button><button type="submit" class="soft delete-row" id="wdSubmit">탈퇴하기</button></div>
+</form></dialog>
 </body></html>
