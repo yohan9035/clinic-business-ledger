@@ -1356,7 +1356,7 @@ function highRateBadge(m){
 }
 function consentBadge(m){
   if(!newRules() || !adminCache.consents || m.admin_role) return "";
-  return adminCache.consents.has(m.user_id)?"":'<br><span class="muted small">새 약관 동의 전</span>';
+  return adminCache.consents.get(m.user_id)?.policy_version===POLICY_VERSION?"":'<br><span class="muted small">새 약관 동의 전</span>';
 }
 function memberRows(){
   const q=memberFilter.trim().toLowerCase();
@@ -2067,18 +2067,39 @@ const authModes = {
 const POLICY_VERSION = "2027-01-06";
 const newRules = () => Date.now() >= Date.parse(POLICY_VERSION + "T00:00:00+09:00");
 const oldConsentItem = '<label class="consent"><input type="checkbox" data-required><span><a href="terms-20261215.html" target="_blank">이용약관</a>과 <a href="privacy-20261230.html" target="_blank">개인정보 처리방침</a>(국외 이전 포함)에 동의합니다. <em>(필수)</em></span></label>';
-const consentItems = (member = false) => `<label class="consent"><input type="checkbox" data-required><span><a href="terms.html" target="_blank">이용약관</a>과 <a href="privacy.html" target="_blank">개인정보 처리방침</a>(국외 이전 포함)에 동의합니다. <em>(필수)</em></span></label>
-  <div><label class="consent"><input type="checkbox" data-required><span>입력하신 정보는 택스닥터가 소득률 안내와 상담에 활용할 수 있습니다. <em>(필수 동의)</em></span></label>
+const adsDetails = `<ul>
+    <li><b>보내는 곳</b> 세무회계포레의 한의원 담당 팀 택스닥터</li>
+    <li><b>받는 내용</b> 소득률에 맞춘 절세 상담 제안, 비용 준비 안내자료, 세무 서비스 광고</li>
+    <li><b>활용 정보</b> 입력하신 매출·비용과 소득률, 상호, 이름, 연락처</li>
+    <li><b>보내는 방법</b> 전화, 문자, 이메일, 카카오톡</li>
+    <li><b>보유 기간</b> 동의 철회 또는 회원 탈퇴 시까지</li>
+    <li>동의하지 않아도 서비스를 그대로 이용할 수 있고, 동의한 뒤에도 "상담·안내 수신 설정"에서 언제든지 끌 수 있습니다.</li>
+  </ul>`;
+const consentItems = (member = false) => `<label class="consent consentall"><input type="checkbox" data-all><span>전체 동의합니다<small>선택 항목까지 모두 동의합니다.</small></span></label>
+  <label class="consent"><input type="checkbox" data-required><span><em>(필수)</em> <a href="terms.html" target="_blank">이용약관</a>과 <a href="privacy.html" target="_blank">개인정보 처리방침</a>(국외 이전 포함)에 동의합니다.</span></label>
+  <div><label class="consent"><input type="checkbox" data-required><span><em>(필수)</em> 입력하신 정보는 택스닥터가 소득률 안내에 활용할 수 있습니다.</span></label>
   <details class="consentmore"><summary>자세히 보기</summary><ul>
     <li><b>활용하는 곳</b> 세무회계포레의 한의원 담당 팀 택스닥터</li>
     <li><b>활용 정보</b> 입력하신 매출·비용과 소득률, 상호, 이름, 연락처</li>
-    <li><b>활용 목적</b> 소득률 안내, 상담, 소득률이 높을 때 비용 준비 안내자료 발송</li>
+    <li><b>활용 목적</b> 매출·비용과 소득률 열람·분석, 서비스 화면의 소득률 안내, 문의 답변</li>
     <li><b>보유 기간</b> 회원 탈퇴 시까지</li>
+    <li>아래 선택 항목에 동의하지 않으셔도 택스닥터가 매출과 소득률을 열람할 수 있습니다. 대신 상담 권유나 안내 메시지는 보내지 않습니다.</li>
     <li>${member?"동의하지 않으실 수 있습니다.":"동의하지 않으실 수 있지만, 서비스에 필요한 항목이라 가입이 어렵습니다."}</li>
-  </ul></details></div>`;
+  </ul></details></div>
+  <div><label class="consent"><input type="checkbox" data-ads><span>(선택) 절세 관련 상담과 안내(광고성 정보 포함)를 받는 데 동의합니다.</span></label>
+  <details class="consentmore"><summary>자세히 보기</summary>${adsDetails}</details></div>`;
 const requiredChecked = box => [...box.querySelectorAll("[data-required]")].every(c => c.checked);
-async function saveConsent(){
-  const {error} = await db.rpc("save_consent",{policy_version:POLICY_VERSION});
+const adsChecked = box => !!box.querySelector("[data-ads]")?.checked;
+// 전체 동의와 각 항목의 체크를 서로 맞춘다
+document.addEventListener("change",event=>{
+  const box = event.target.closest(".consentbox"), all = box?.querySelector("[data-all]");
+  if(!all) return;
+  const items = [...box.querySelectorAll("[data-required],[data-ads]")];
+  if(event.target === all) items.forEach(c => c.checked = all.checked);
+  else all.checked = items.every(c => c.checked);
+});
+async function saveConsent(ads){
+  const {error} = await db.rpc("save_consent",{policy_version:POLICY_VERSION,ads});
   if(error) throw error;
 }
 // 로그인한 회원의 동의 기록 확인. 가입할 때 동의했으면 그대로 기록하고, 기존 회원에게는 동의 창을 띄운다.
@@ -2086,38 +2107,74 @@ async function saveConsent(){
 async function checkConsent(account){
   if(!newRules()) return;
   try {
-    const {data:agreed,error} = await withTimeout(db.rpc("my_consent"));
-    if(error || user?.id !== account.id || agreed === POLICY_VERSION) return;
-    if(account.user_metadata?.consent?.version === POLICY_VERSION) await saveConsent();
+    const {data:mine,error} = await withTimeout(db.rpc("my_consent"));
+    if(error || user?.id !== account.id || mine?.version === POLICY_VERSION) return;
+    const signup = account.user_metadata?.consent;
+    if(signup?.version === POLICY_VERSION) await saveConsent(signup.ads === true);
     else await openConsentDialog();
   } catch {}
 }
-// 기존 회원 동의 창. 창이 닫히면 끝난다.
-function openConsentDialog(){
+// 처리 결과 안내: 보낸 사람, 날짜, 처리 내용 (정보통신망법 제50조 제7항)
+const adsResult = (ads, at) => `${new Date(at || Date.now()).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul",year:"numeric",month:"long",day:"numeric"})} 세무회계포레의 절세 상담·안내(광고성 정보 포함) 수신 ${ads?"동의":"거부"} 처리됨`;
+function consentDialog(html){
   document.querySelector("#consentDialog")?.remove();
   const dialog = document.createElement("dialog");
   dialog.id = "consentDialog";
   dialog.className = "pwdialog consentdialog";
   dialog.setAttribute("aria-labelledby","consentTitle");
-  dialog.innerHTML = `<form novalidate><h2 id="consentTitle">이용약관이 바뀌었습니다</h2>
+  dialog.innerHTML = html;
+  document.body.append(dialog);
+  dialog.querySelector(".soft").addEventListener("click",()=>dialog.close());
+  return dialog;
+}
+// 기존 회원 동의 창. 창이 닫히면 끝난다.
+function openConsentDialog(){
+  const dialog = consentDialog(`<form novalidate><h2 id="consentTitle">이용약관이 바뀌었습니다</h2>
     <p class="hint">2027년 1월 6일부터 서비스 운영자가 세무회계포레로 바뀌고, 새 이용약관과 개인정보 처리방침이 적용됩니다. 내용을 확인하고 동의해 주세요.</p>
     <div class="consentbox">${consentItems(true)}</div>
     <p class="auth-message" role="alert"></p>
-    <div class="pwbuttons"><button type="button" class="soft">나중에</button><button type="submit" class="primary">동의하고 계속</button></div></form>`;
-  document.body.append(dialog);
+    <div class="pwbuttons"><button type="button" class="soft">나중에</button><button type="submit" class="primary">동의하고 계속</button></div></form>`);
   const message = dialog.querySelector(".auth-message");
-  dialog.querySelector(".soft").addEventListener("click",()=>dialog.close());
   dialog.addEventListener("submit",async event=>{
     event.preventDefault();
     if(!requiredChecked(dialog)){ message.textContent = "(필수) 항목에 모두 동의해 주세요."; return; }
-    const button = dialog.querySelector(".primary");
+    const button = dialog.querySelector(".primary"), ads = adsChecked(dialog);
     button.disabled = true;
-    try { await saveConsent(); dialog.close(); }
+    try { await saveConsent(ads); dialog.close(); if(ads) alert(adsResult(true)); }
     catch(error){ button.disabled = false; message.textContent = "저장하지 못했습니다. ("+error.message+")"; }
   });
   dialog.showModal();
   return new Promise(done=>{ dialog.addEventListener("close",()=>{ dialog.remove(); done(); }); });
 }
+// 선택 동의를 언제든 켜고 끄는 창
+async function openAdsDialog(){
+  let mine = null;
+  try {
+    const {data:result,error} = await withTimeout(db.rpc("my_consent"));
+    if(error) throw error;
+    mine = result;
+  } catch { alert("설정을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."); return; }
+  const on = mine?.ads === true;
+  const dialog = consentDialog(`<form novalidate><h2 id="consentTitle">상담·안내 수신 설정</h2>
+    <p class="hint">절세 관련 상담과 안내(광고성 정보 포함)를 <b>${on?"받고 있습니다":"받지 않고 있습니다"}</b>.${mine?.ads_at?"<br>"+adsResult(on,mine.ads_at):""}</p>
+    <div class="consentmore open">${adsDetails}</div>
+    <p class="auth-message" role="alert"></p>
+    <div class="pwbuttons"><button type="button" class="soft">닫기</button><button type="submit" class="primary">${on?"그만 받기":"동의하고 받기"}</button></div></form>`);
+  dialog.addEventListener("close",()=>dialog.remove());
+  dialog.addEventListener("submit",async event=>{
+    event.preventDefault();
+    const button = dialog.querySelector(".primary");
+    button.disabled = true;
+    try {
+      const {error} = await db.rpc("save_ad_consent",{ads:!on});
+      if(error) throw error;
+      dialog.close(); alert(adsResult(!on));
+    } catch(error){ button.disabled = false; dialog.querySelector(".auth-message").textContent = "저장하지 못했습니다. ("+error.message+")"; }
+  });
+  dialog.showModal();
+}
+document.querySelector("#adsSettings").hidden = !newRules();
+document.querySelector("#adsSettings").addEventListener("click",openAdsDialog);
 // 적용일 전까지 변경 예고 (로그인 화면과 서비스 화면 맨 위)
 if(!newRules()){
   const notice = document.querySelector("#policyNotice");
@@ -2241,7 +2298,7 @@ authForm.addEventListener("submit",async event=>{
   if((authMode === "signup" || authMode === "newpass") && !(/[A-Za-z]/.test(password) && /\d/.test(password))) return showAuthMessage("비밀번호에 영문과 숫자를 모두 넣어 주세요.");
   const consentField = document.querySelector("#consentField");
   if(authMode === "signup" && !requiredChecked(consentField)) return showAuthMessage("(필수) 항목에 모두 동의해 주세요.");
-  const consentData = authMode === "signup" && newRules() ? {consent:{version:POLICY_VERSION}} : undefined;
+  const consentData = authMode === "signup" && newRules() ? {consent:{version:POLICY_VERSION,ads:adsChecked(consentField)}} : undefined;
   authSubmit.disabled = true;
   showAuthMessage("처리 중…", true);
   try {
@@ -2263,7 +2320,7 @@ authForm.addEventListener("submit",async event=>{
       } else if(!result.session){
         setAuthMode("login");
         authEmail.value = email;
-        showAuthMessage("확인 메일을 보냈습니다. 메일의 링크를 누른 뒤 로그인해 주세요. 메일이 안 보이면 스팸함도 확인해 주세요.", true);
+        showAuthMessage("확인 메일을 보냈습니다. 메일의 링크를 누른 뒤 로그인해 주세요. 메일이 안 보이면 스팸함도 확인해 주세요." + (consentData?.consent.ads ? " (" + adsResult(true) + ")" : ""), true);
         showResend(true);
       }
     } else if(authMode === "reset"){
@@ -2503,7 +2560,7 @@ function validBizNo(value){
 }
 const gateBrand='<div class="brand"><span class="brandmark"><img src="assets/taxdoctor-logo.jpg" alt="택스닥터 로고"></span><div><strong>택스차트</strong><small>세후소득 시뮬레이터</small></div></div>';
 function gateFooter(){
-  return `<div class="gatefoot"><span>${safe(user?.email||"")}</span><span><button type="button" class="linkbtn" data-gate="logout">로그아웃</button><button type="button" class="linkbtn withdraw" data-gate="withdraw">회원 탈퇴</button></span></div>
+  return `<div class="gatefoot"><span>${safe(user?.email||"")}</span><span><button type="button" class="linkbtn" data-gate="logout">로그아웃</button>${newRules()?'<button type="button" class="linkbtn" data-gate="ads">상담·안내 수신 설정</button>':""}<button type="button" class="linkbtn withdraw" data-gate="withdraw">회원 탈퇴</button></span></div>
     <a class="kakaobtn" href="https://pf.kakao.com/_LisPT/chat" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4C7 4 3 7.1 3 11c0 2.5 1.7 4.7 4.2 5.9l-.9 3.3c-.1.3.3.6.6.4l3.9-2.6c.4 0 .8.1 1.2.1 5 0 9-3.1 9-7S17 4 12 4z" fill="currentColor" stroke="none"/></svg>카카오톡으로 절세상담 · 문의하기</a><p class="hint gatecontact">문의: 택스닥터 석혜승원장 <a href="tel:01039275196">010-3927-5196</a></p>`;
 }
 function showGate(account,profile,editing=false){
@@ -2580,6 +2637,7 @@ gateCard.addEventListener("click",async event=>{
   const action=event.target.closest("[data-gate]")?.dataset.gate;
   if(!action) return;
   if(action==="logout"){ await signOutHere(); leaveApp(); return; }
+  if(action==="ads"){ await openAdsDialog(); return; }
   if(action==="withdraw"){ await withdrawAccount(); return; }
   if(action==="edit"){ showGate(user,gateProfile,true); return; }
   if(action==="cancel"){ showGate(user,gateProfile); return; }
