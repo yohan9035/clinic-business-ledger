@@ -126,3 +126,5 @@ nav a.navguide{display:flex;align-items:center;gap:11px;color:var(--muted);paddi
 .entryrow.recurring-last{border-bottom:1px dashed #c9d3e6;padding-bottom:10px;margin-bottom:5px}
 .taxfields .hint.taxeasy{color:#c0392b;font-weight:600}
 .admintable .tenurecell{text-align:center;white-space:nowrap}
+.aftertax{background:var(--green);color:#fff;border-radius:10px;padding:14px;margin-bottom:22px}.aftertax h2{margin:0;font-size:16px;color:#fff}.aftertax strong{display:block;font-size:26px;margin-top:5px}.aftertax p{margin:6px 0 0;font-size:13px;color:#d4def6;word-break:keep-all}
+.forecast.taxred,.result div.taxred{color:#c0392b}.result div.taxred{font-weight:700}
