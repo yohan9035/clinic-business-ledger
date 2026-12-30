@@ -1355,10 +1355,8 @@ function highRateBadge(m){
   return `<br><span class="highrate ${level}" title="${year}년 입력 ${r.months}개월 기준 소득률 (소득 ÷ 매출)">소득률 높음 ${r.rate.toFixed(1)}%</span>`;
 }
 function consentBadge(m){
-  if(!adminCache.consents || m.admin_role) return "";
-  const c=adminCache.consents.get(m.user_id);
-  if(!c) return newRules()?'<br><span class="muted small">새 약관 동의 전</span>':"";
-  return `<br><span class="muted small">광고 수신 ${c.ads?`동의 (${when(c.ads_at)})`:"동의 안 함"}</span>`;
+  if(!newRules() || !adminCache.consents || m.admin_role) return "";
+  return adminCache.consents.has(m.user_id)?"":'<br><span class="muted small">새 약관 동의 전</span>';
 }
 function memberRows(){
   const q=memberFilter.trim().toLowerCase();
@@ -2069,47 +2067,37 @@ const authModes = {
 const POLICY_VERSION = "2027-01-06";
 const newRules = () => Date.now() >= Date.parse(POLICY_VERSION + "T00:00:00+09:00");
 const oldConsentItem = '<label class="consent"><input type="checkbox" data-required><span><a href="terms-20261215.html" target="_blank">이용약관</a>과 <a href="privacy-20261230.html" target="_blank">개인정보 처리방침</a>(국외 이전 포함)에 동의합니다. <em>(필수)</em></span></label>';
-const adsItem = checked => `<label class="consent"><input type="checkbox" data-ads ${checked?"checked":""}><span>세무기장·유료 상담 등 택스닥터의 <b>광고성 정보</b>를 문자, 이메일, 카카오톡, 전화로 받는 것에 동의합니다. <em class="optional">(선택)</em><small>동의하지 않아도 서비스를 똑같이 이용할 수 있고, 언제든지 철회할 수 있습니다.</small></span></label>`;
 const consentItems = (member = false) => `<label class="consent"><input type="checkbox" data-required><span><a href="terms.html" target="_blank">이용약관</a>과 <a href="privacy.html" target="_blank">개인정보 처리방침</a>(국외 이전 포함)에 동의합니다. <em>(필수)</em></span></label>
   <label class="consent"><input type="checkbox" data-required><span>택스닥터가 내 <b>매출과 소득률</b>을 알게 되고, 그 내용을 바탕으로 <b>상담</b>을 진행하는 것에 동의합니다. <em>(필수)</em><small>항목: 입력한 매출·비용·소득률, 상호, 이름, 연락처 · 보유 기간: 회원 탈퇴 시까지 · ${member?"동의하지 않을 수 있습니다.":"동의하지 않을 수 있으나, 이 경우 가입할 수 없습니다."}</small></span></label>
-  <label class="consent"><input type="checkbox" data-required><span>택스닥터가 내 소득률을 참고해 <b>소득률·예상 세금 안내자료</b>를 보내는 것에 동의합니다. <em>(필수)</em><small>유료 서비스를 권하는 내용은 아래 광고성 정보에 동의한 경우에만 보냅니다.</small></span></label>
-  ${adsItem(false)}`;
+  <label class="consent"><input type="checkbox" data-required><span>택스닥터가 내 소득률을 참고해 <b>비용 준비 안내자료</b>를 보내는 것에 동의합니다. <em>(필수)</em><small>세무기장 등 유료 업무를 권하는 광고는 보내지 않습니다.</small></span></label>`;
 const requiredChecked = box => [...box.querySelectorAll("[data-required]")].every(c => c.checked);
-const adsChecked = box => !!box.querySelector("[data-ads]")?.checked;
-let myConsent = null;
-async function saveConsent(ads){
-  const {error} = await db.rpc("save_consent",{policy_version:POLICY_VERSION,ads});
+async function saveConsent(){
+  const {error} = await db.rpc("save_consent",{policy_version:POLICY_VERSION});
   if(error) throw error;
-  myConsent = {version:POLICY_VERSION,ads};
 }
 // 로그인한 회원의 동의 기록 확인. 가입할 때 동의했으면 그대로 기록하고, 기존 회원에게는 동의 창을 띄운다.
 // 확인할 수 없으면(서버 오류, SQL 실행 전) 아무것도 막지 않는다.
 async function checkConsent(account){
   if(!newRules()) return;
   try {
-    const {data:saved,error} = await withTimeout(db.rpc("my_consent"));
-    if(error || user?.id !== account.id) return;
-    myConsent = saved;
-    if(saved?.version !== POLICY_VERSION){
-      const given = account.user_metadata?.consent;
-      if(given?.version === POLICY_VERSION) await saveConsent(given.ads === true);
-      else await openConsentDialog(true);
-    }
-  } catch { return; }
-  if(user?.id === account.id) document.querySelector("#adSettings").hidden = myConsent?.version !== POLICY_VERSION;
+    const {data:agreed,error} = await withTimeout(db.rpc("my_consent"));
+    if(error || user?.id !== account.id || agreed === POLICY_VERSION) return;
+    if(account.user_metadata?.consent?.version === POLICY_VERSION) await saveConsent();
+    else await openConsentDialog();
+  } catch {}
 }
-// ask=true: 기존 회원 동의 창, false: 광고 수신 설정. 창이 닫히면 끝난다.
-function openConsentDialog(ask){
+// 기존 회원 동의 창. 창이 닫히면 끝난다.
+function openConsentDialog(){
   document.querySelector("#consentDialog")?.remove();
   const dialog = document.createElement("dialog");
   dialog.id = "consentDialog";
   dialog.className = "pwdialog consentdialog";
   dialog.setAttribute("aria-labelledby","consentTitle");
-  dialog.innerHTML = `<form novalidate><h2 id="consentTitle">${ask?"이용약관이 바뀌었습니다":"광고 수신 설정"}</h2>
-    ${ask?'<p class="hint">2027년 1월 6일부터 새 이용약관과 개인정보 처리방침이 적용됩니다. 내용을 확인하고 동의해 주세요.</p>':""}
-    <div class="consentbox">${ask?consentItems(true):adsItem(myConsent?.ads)}</div>
+  dialog.innerHTML = `<form novalidate><h2 id="consentTitle">이용약관이 바뀌었습니다</h2>
+    <p class="hint">2027년 1월 6일부터 새 이용약관과 개인정보 처리방침이 적용됩니다. 내용을 확인하고 동의해 주세요.</p>
+    <div class="consentbox">${consentItems(true)}</div>
     <p class="auth-message" role="alert"></p>
-    <div class="pwbuttons"><button type="button" class="soft">${ask?"나중에":"취소"}</button><button type="submit" class="primary">${ask?"동의하고 계속":"저장"}</button></div></form>`;
+    <div class="pwbuttons"><button type="button" class="soft">나중에</button><button type="submit" class="primary">동의하고 계속</button></div></form>`;
   document.body.append(dialog);
   const message = dialog.querySelector(".auth-message");
   dialog.querySelector(".soft").addEventListener("click",()=>dialog.close());
@@ -2118,17 +2106,12 @@ function openConsentDialog(ask){
     if(!requiredChecked(dialog)){ message.textContent = "(필수) 항목에 모두 동의해 주세요."; return; }
     const button = dialog.querySelector(".primary");
     button.disabled = true;
-    try {
-      const ads = adsChecked(dialog), adsChanged = ads !== !!myConsent?.ads;
-      await saveConsent(ads);
-      dialog.close();
-      if(adsChanged) alert(`${new Date().toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})} 택스닥터 광고성 정보 수신 ${ads?"동의":"동의 철회"}가 처리되었습니다.`);
-    } catch(error){ button.disabled = false; message.textContent = "저장하지 못했습니다. ("+error.message+")"; }
+    try { await saveConsent(); dialog.close(); }
+    catch(error){ button.disabled = false; message.textContent = "저장하지 못했습니다. ("+error.message+")"; }
   });
   dialog.showModal();
   return new Promise(done=>{ dialog.addEventListener("close",()=>{ dialog.remove(); done(); }); });
 }
-document.querySelector("#adSettings").addEventListener("click",()=>openConsentDialog(false));
 // 적용일 전까지 변경 예고 (로그인 화면과 서비스 화면 맨 위)
 if(!newRules()){
   const notice = document.querySelector("#policyNotice");
@@ -2252,7 +2235,7 @@ authForm.addEventListener("submit",async event=>{
   if((authMode === "signup" || authMode === "newpass") && !(/[A-Za-z]/.test(password) && /\d/.test(password))) return showAuthMessage("비밀번호에 영문과 숫자를 모두 넣어 주세요.");
   const consentField = document.querySelector("#consentField");
   if(authMode === "signup" && !requiredChecked(consentField)) return showAuthMessage("(필수) 항목에 모두 동의해 주세요.");
-  const consentData = authMode === "signup" && newRules() ? {consent:{version:POLICY_VERSION,ads:adsChecked(consentField)}} : undefined;
+  const consentData = authMode === "signup" && newRules() ? {consent:{version:POLICY_VERSION}} : undefined;
   authSubmit.disabled = true;
   showAuthMessage("처리 중…", true);
   try {
@@ -2922,7 +2905,6 @@ function leaveApp(){
   try { sessionStorage.removeItem(adminFlag); } catch {}
   document.body.classList.remove("admin-mode","role-master","viewing-member","gated");
   document.querySelector("#adminNav").hidden = true;
-  document.querySelector("#adSettings").hidden = true;
   document.querySelector("#consentDialog")?.remove();
   document.querySelector("#accountRole").textContent = "";
   dirty = false;
