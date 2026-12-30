@@ -9,7 +9,7 @@ const date = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Seoul",year:"numer
 const currentYear = +date.find(part => part.type === "year").value;
 const currentMonth = +date.find(part => part.type === "month").value;
 const months = Array.from({length:12},(_,i)=>i+1);
-const types = {sales:{title:"매출",label:"매출 항목",count:5},card:{title:"카드 비용",label:"카드명",count:5},transfer:{title:"계좌이체 비용",label:"비용 항목",count:10}};
+const types = {sales:{title:"매출",label:"매출 항목",count:5},vsales:{title:"과세 매출",label:"과세 매출 항목",count:3},card:{title:"카드 비용",label:"카드명",count:5},transfer:{title:"계좌이체 비용",label:"비용 항목",count:10}};
 const storageKey = "clinic-business-ledger-v1";
 const blank = {name:"",amount:""};
 const view = document.querySelector("#view");
@@ -19,6 +19,7 @@ const isObject = value => value !== null && typeof value === "object" && !Array.
 function normalize(raw){
   const source = isObject(raw) ? raw : {};
   return {
+    vat: isObject(source.vat) ? source.vat : {},
     entries: isObject(source.entries) ? source.entries : {},
     rules: Array.isArray(source.rules) ? source.rules.filter(isObject) : [],
     tax: isObject(source.tax) ? source.tax : {},
@@ -507,6 +508,7 @@ function depreciationFor(y,m){
 }
 function baseSummary(y,m){
   const sums = {sales:0,card:0,transfer:0};
+  let taxedGross = 0;
   const costItems=[];
   const addCost=(type,name,amount)=>{
     if(amount) costItems.push({type,name,amount});
@@ -518,14 +520,15 @@ function baseSummary(y,m){
   let recurringTotal = 0;
   let hasManual = false;
   for (const [type,{title,label}] of Object.entries(types)){
+    if(type==="vsales" && !data.vat.on) continue;
     const count=entryCount(y,m,type);
     for(let i=0;i<count;i++){
       const row=field(y,m,type,i);
       const amount=numeric(row.amount);
-      sums[type] += amount;
+      if(type==="vsales") taxedGross += amount; else sums[type] += amount;
       const scheduled=type==="transfer" && recurring(y,m,i);
       if(scheduled) recurringTotal += amount;
-      if(type!=="sales") addCost(scheduled?"정기결제":title,String(row.name||"").trim()||`${label} ${i+1}`,amount);
+      if(type!=="sales" && type!=="vsales") addCost(scheduled?"정기결제":title,String(row.name||"").trim()||`${label} ${i+1}`,amount);
       if(data.entries[key(y,m)]?.[type]?.[i]?.amount) hasManual = true;
     }
   }
@@ -540,6 +543,9 @@ function baseSummary(y,m){
     recurringTotal -= amount;
     hasManual = true;
   });
+  sums.sales += supplyOf(taxedGross);
+  const credit=vatCredit(y,m);
+  addCost("매입세액공제",`과세 매출의 ${vatPct(credit.ratio)} (${credit.from==="jul"?"상반기":"전년도"} 신고서 비율)`,-credit.amount);
   const cost=costItems.reduce((sum,item)=>sum+item.amount,0);
   hasManual ||= Boolean(payroll.gross || payroll.net);
   return {...sums,cost,income:sums.sales-cost,recurringTotal,hasManual,costItems};
@@ -617,7 +623,11 @@ function entryPanel(type){
     <div class="panelhead"><div><div class="entry-panel-title"><h3>${schema.title}</h3>${notice?`<span class="entry-notice">${notice}</span>`:""}</div>
     ${type==="transfer"?'<p class="hint">정기결제는 입력한 항목과 금액을 이후 달과 다음 해에 이어서 반영합니다. 해지한 달까지 반영됩니다. 삭제는 선택한 달의 행만 비웁니다.</p><p class="hint">노란우산공제 납입액은 계좌이체 비용에 입력하지 마세요. 소득세 예측 → 노란우산공제 → 연간 부금 납입액에 해당 연도 총 납입액을 입력하세요.</p>':""}</div>
     <button class="soft add-entry" data-add-entry="${type}" aria-label="${schema.title} 칸 추가">+</button></div>
-    ${slotOrder(type,count).map((i,pos,order)=>{
+    ${entryRows(type)}</section>`;
+}
+function entryRows(type){
+  const schema=types[type], count=entryCount(year,month,type);
+  return `${slotOrder(type,count).map((i,pos,order)=>{
     const row=field(year,month,type,i);
     const rule=type==="transfer" && recurring(year,month,i);
     const ending=rule && rule.end===stamp(year,month);
@@ -626,7 +636,103 @@ function entryPanel(type){
     <input aria-label="${schema.label} ${i+1}" placeholder="${schema.label} ${i+1}" value="${safe(row.name)}" maxlength="80" data-field="name">
     <input aria-label="${schema.label} ${i+1} 금액" inputmode="numeric" placeholder="0원" value="${fmt(row.amount)}" data-field="amount">
     ${type==="transfer"?`<div class="rec">${rule?`<small>${ending?"이달 종료":"정기결제"}</small>`:""}<button class="soft" data-rec="${i}" ${ending?"disabled":""} aria-label="${i+1}번 정기결제 ${rule?"해지":"시작"}">${rule?"해지":"정기결제 시작"}</button><button class="soft delete-row" data-delete-row="transfer" data-slot-index="${i}" aria-label="${i+1}번 계좌이체 행 삭제" ${!row.name&&!row.amount?"disabled":""}>삭제</button></div>`:`<button class="soft delete-row" data-delete-row="${type}" data-slot-index="${i}" aria-label="${schema.label} ${i+1} 삭제" ${!row.name&&!row.amount?"disabled":""}>삭제</button>`}</div>`;
-  }).join("")}</section>`;
+  }).join("")}`;
+}
+// ---------- 부가세 과세매출 · 매입세액공제 ----------
+// 소득 계산은 부가세를 뺀 금액 기준. 공제받는 매입세액은 비용에서 빼고, 부가세 납부액은 따로 빼지 않음
+function supplyOf(gross){ return Math.round(gross/1.1); }          // 부가세 포함 금액 → 공급가액
+function half(m){ return m<7?"h1":"h2"; }
+const vatBlank={janSales:"",janCredit:"",julSales:"",julCredit:""};
+function vatYear(y){ return data.vat[y] ??= {...vatBlank}; }
+// 신고서 두 숫자로 구한 비율(%). 매출이 비었거나 0이면, 또는 공제액 칸이 비었으면 null
+function filedRatio(y,when){
+  const s=data.vat[y]||{}, sales=numeric(s[when+"Sales"]), credit=String(s[when+"Credit"]??"");
+  return sales && credit!=="" ? 100*numeric(credit)/sales : null;
+}
+// 7월에 넣은 상반기 신고서가 있으면 그 비율을 1년 전체에, 없으면 1월에 넣은 전년도 비율을 적용
+function vatRatio(y){
+  const jul=filedRatio(y,"jul"), jan=filedRatio(y,"jan");
+  return jul!==null?{from:"jul",ratio:jul}:jan!==null?{from:"jan",ratio:jan}:{from:"none",ratio:0};
+}
+const vatPct=n=>`${+n.toFixed(2)}%`;
+function taxedGrossOf(y,m){
+  let sum=0;
+  for(let i=0;i<entryCount(y,m,"vsales");i++) sum+=numeric(field(y,m,"vsales",i).amount);
+  return sum;
+}
+function vatCredit(y,m){
+  const r=data.vat.on?vatRatio(y):{from:"none",ratio:0};
+  return {...r,amount:Math.round(supplyOf(taxedGrossOf(y,m))*r.ratio/100)};
+}
+function vatSumText(){
+  const gross=taxedGrossOf(year,month), supply=supplyOf(gross);
+  return gross?`부가세 포함 ${money(gross)} → 매출에는 부가세 ${money(gross-supply)}을 뺀 <b>${money(supply)}</b>이 반영돼요.`:"부가세를 포함해서 적으시면, 부가세는 자동으로 빼고 매출에 반영해요.";
+}
+function vatResult(){
+  const now=vatRatio(year), jan=filedRatio(year,"jan");
+  if(now.from==="none") return `<p class="vatwarn">매입세액공제 미반영 · 신고서 숫자가 없어 공제를 빼지 못했어요. 비용이 실제보다 조금 크게 계산돼요.</p>`;
+  const cell=(h,name)=>{
+    const list=months.filter(m=>half(m)===h);
+    const at=r=>list.reduce((s,m)=>s+Math.round(supplyOf(taxedGrossOf(year,m))*r/100),0);
+    const was=now.from==="jul" && jan!==null && at(jan)!==at(now.ratio)?`1월 비율로는 ${money(at(jan))}`:`비율 ${vatPct(now.ratio)} 적용`;
+    return `<div><span>${name}</span><strong>${money(at(now.ratio))}</strong><em>${was}</em></div>`;
+  };
+  const source=now.from==="jul"?`${year}년 상반기 신고서`:`${year-1}년 신고서`;
+  const c=vatCredit(year,month);
+  let notice="";
+  if(now.from==="jul" && month===7){
+    // 7월 숫자를 잠시 빼고 계산해 바뀌기 전 연말 예상과 비교
+    const set=data.vat[year], after=yearLedger(year).projection.income;
+    data.vat[year]={...set,julSales:"",julCredit:""};
+    const before=yearLedger(year).projection.income;
+    data.vat[year]=set;
+    notice=`<p class="vatnotice" role="status"><b>상반기 신고 내용으로 다시 계산했어요.</b>${before!==after?` 연말 예상 사업소득이 ${money(before)}에서 ${money(after)}으로 바뀌었어요.`:""}</p>`;
+  }
+  return `${notice}<p class="vatnow">지금 적용 중인 비율 <b>${vatPct(now.ratio)}</b> <span>${source} 기준 · 1~12월 모두 적용</span></p>
+    <p class="hint">반기별 공제액 (지금까지 입력한 과세 매출 기준)</p><div class="vathalves">${cell("h1","상반기 (1~6월)")}${cell("h2","하반기 (7~12월)")}</div>
+    ${now.ratio>10?'<p class="vatwarn">비율이 10%를 넘어요. 낼 부가세보다 공제가 더 많다는 뜻이니 숫자를 확인해 주세요.</p>':""}
+    ${c.amount?`<p class="hint">${month}월 비용에서 <b>${money(c.amount)}</b>을 뺐어요.</p>`:""}`;
+}
+function vatCalc(when){
+  const r=filedRatio(year,when);
+  return r===null?"두 숫자를 넣으면 비율을 구해 드려요.":`공제 비율 <b>${vatPct(r)}</b>`;
+}
+// 1월에는 전년도 신고서, 7월에는 상반기 신고서를 받고, 나머지 달은 적용 중인 비율만 보여 줌
+function vatInputs(){
+  if(month!==1 && month!==7) return `<p class="hint">비율은 1월 화면(전년도 신고서)과 7월 화면(상반기 신고서)에서 입력해요. <button class="linkbtn" data-month="1">1월로 가기</button><button class="linkbtn" data-month="7">7월로 가기</button></p>`;
+  const when=month===1?"jan":"jul", set=data.vat[year]||vatBlank;
+  const box=(id,label,small)=>`<label><span class="lab">${label}</span><span class="unit"><input inputmode="numeric" data-vat="${when+id}" placeholder="0" value="${fmt(set[when+id]??"")}"><i>원</i></span><small>${small}</small></label>`;
+  const intro=month===1
+    ? `<b>${year-1}년 부가세 신고서</b>를 보고 적으면 ${year}년 비율을 구해 1년 전체에 적용해요. 모르시면 비워두세요.`
+    : `<b>${year}년 상반기 부가세 신고서</b>(7월 신고)를 보고 적으면 하반기에 새 비율을 적용하고, 상반기도 자동으로 바꿔요. 신고 전이면 비워두세요.`;
+  const span=month===1?`${year-1}년 상반기와 하반기 합계`:`${year}년 1~6월 합계`;
+  return `<p class="vatintro">${intro}</p><div class="vatfields">
+      ${box("Sales","과세 매출",`${span}, 부가세를 뺀 공급가액`)}
+      ${box("Credit","공제받은 매입세액",`${span}. 큰 장비를 사며 낸 부가세는 빼고 적어 주세요.`)}
+    </div><p class="vatcalc" id="vatCalc" aria-live="polite">${vatCalc(when)}</p>`;
+}
+function refreshVat(){
+  const a=view.querySelector("#vatSum"), b=view.querySelector("#vatResult");
+  if(a) a.innerHTML=vatSumText();
+  if(b) b.innerHTML=vatResult();
+  const c=view.querySelector("#vatCalc");
+  if(c) c.innerHTML=vatCalc(month===1?"jan":"jul");
+}
+function salesPanel(){
+  const on=Boolean(data.vat.on);
+  const add=(type,label)=>`<button class="soft add-entry" data-add-entry="${type}" aria-label="${label} 칸 추가">+</button>`;
+  const hidden=!on && months.some(m=>taxedGrossOf(year,m));
+  const check=`<div class="highearner vatcheck"><label class="checkline"><input type="checkbox" data-vat="on" ${on?"checked":""}>부가세 과세매출(미용시술이나 진료 외 매출)이 있어요</label>${hidden?'<p class="hint">체크를 풀면 과세 매출은 계산에서 빠져요. 적어 둔 내용은 남아 있어서 다시 체크하면 돌아와요.</p>':""}</div>`;
+  if(!on) return `<section class="panel"><div class="panelhead"><h3>매출</h3>${add("sales","매출")}</div>${check}${entryRows("sales")}</section>`;
+  return `<section class="panel"><div class="panelhead"><h3>매출</h3></div>${check}
+    <div class="vatcols">
+      <div class="vatgroup taxed"><div class="panelhead"><div><h4>과세 매출 <span>부가세 포함 금액</span></h4><p class="hint">미용 시술, 제품 판매처럼 부가세가 붙는 매출</p></div>${add("vsales","과세 매출")}</div>${entryRows("vsales")}<p class="vatsum" id="vatSum" aria-live="polite">${vatSumText()}</p></div>
+      <div class="vatgroup"><div class="panelhead"><div><h4>면세 매출</h4><p class="hint">보험 진료, 부가세가 붙지 않는 비급여 진료</p></div>${add("sales","면세 매출")}</div>${entryRows("sales")}</div>
+    </div>
+    <div class="vatdeduct"><h4>매입세액공제</h4><p class="hint">비용은 지금처럼 결제한 금액 그대로 적으세요. 공제받는 부가세만큼 비용에서 자동으로 빼요.</p>
+      ${vatInputs()}
+      <div id="vatResult" aria-live="polite">${vatResult()}</div>
+    </div></section>`;
 }
 function assetPlan(asset){
   const amount=numeric(asset.amount);
@@ -684,7 +790,7 @@ function assetPanel(){
     <p class="hint">진료 장비·의료기기, 진료 의자·가구, 컴퓨터처럼 여러 해 동안 쓰는 물품은 산 해에 한꺼번에 비용으로 처리하지 않고, 쓰는 기간(내용연수)에 나눠 비용으로 반영합니다. 이것을 감가상각이라고 합니다.</p>
     <p class="hint">세법의 기본 방식인 <b>정률법</b>으로 계산합니다. 구입한 해에는 구입한 달부터 12월까지 개월 수만큼만(월할) 상각하고, 다음 해부터는 남은 금액에 상각률을 곱합니다. 내용연수 5년이면 해마다 남은 금액의 45.1%가 비용이 됩니다.</p>
     <p class="hint">구입금액은 카드 비용 또는 계좌이체 비용에도 그대로 입력해 두세요. 구입한 달 비용에서 같은 금액을 빼서 중복을 없애고, 감가상각비로 나눠 반영합니다.</p>
-    <p class="hint">기구·비품·의료기기는 기준내용연수 5년이며 4~6년 중 선택해 신고할 수 있습니다. 거래 단위별 100만 원 이하의 소액 자산은 산 해에 바로 비용처리할 수 있어 여기에 입력하지 않아도 됩니다. 정확한 처리는 세무 대리인과 확인하세요.</p></div></div>
+    <p class="hint">기구·비품·의료기기는 기준내용연수 5년이며 4~6년 중 선택해 신고할 수 있습니다. 거래 단위별 100만 원 이하의 소액 자산은 산 해에 바로 비용처리할 수 있어 여기에 입력하지 않아도 됩니다. 정확한 처리는 세무 대리인과 확인하세요.</p>${data.vat.on?`<p class="hint"><b>부가세를 공제받는 장비</b>는 카드·계좌이체 비용과 여기 구입금액을 모두 부가세를 뺀 금액으로 적으세요. 공제 여부를 모르시면 낸 금액 그대로 적으면 됩니다.</p>`:""}</div></div>
     <button class="soft add-entry" data-add-asset aria-label="감가상각 자산 추가" ${open?"":"hidden"}>+</button></div>
     <div class="assetfields" ${open?"":"hidden"}>
     ${shown.map((asset,i)=>`<div class="assetrow" data-asset="${i}">
@@ -707,7 +813,7 @@ function entry(){
     `<div class="monthlist" aria-label="입력할 월">${months.map(m=>`<button data-month="${m}" aria-pressed="${m===month}" class="${beforeOpening(year,m)?"prep":""}" ${beforeOpening(year,m)?'title="개업 전 준비기간"':""}>${m}월</button>`).join("")}</div><div id="monthMetrics">${metrics(ledger.rows[month-1])}</div>
     <section class="entry-section" aria-labelledby="salesHeading">
       <h2 id="salesHeading">매출 영역</h2>
-      ${entryPanel("sales")}
+      ${salesPanel()}
     </section>
     <section class="entry-section cost-section" aria-labelledby="costHeading">
       <h2 id="costHeading">비용 영역</h2>
@@ -1725,6 +1831,7 @@ function refreshEntryTotals(){
   const ledger=yearLedger(year);
   document.querySelector("#monthMetrics").innerHTML=metrics(ledger.rows[month-1]);
   document.querySelector("#ownerResult").innerHTML=ownerBreakdown(ledger);
+  refreshVat();
 }
 // 매출·카드·계좌이체 입력칸: 위/아래 화살표로 위아래 칸, 왼쪽/오른쪽 화살표로 항목명↔금액 이동
 view.addEventListener("keydown",event=>{
@@ -1763,6 +1870,13 @@ view.addEventListener("input",event=>{
     memberFilter=input.value;
     document.querySelector("#memberRows").innerHTML=memberRows();
     return;
+  }
+  if(input.dataset.vat){
+    const id=input.dataset.vat;
+    if(id==="on"){ data.vat.on=input.checked; save(); render(); view.querySelector('[data-vat="on"]').focus({preventScroll:true}); return; }
+    const set=vatYear(year);
+    set[id]=digits(input.value); input.value=fmt(set[id]);
+    save(); refreshEntryTotals(); return;
   }
   if(input.dataset.field){
     const entryRow=input.closest(".entryrow");
