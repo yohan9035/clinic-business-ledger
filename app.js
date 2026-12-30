@@ -929,7 +929,7 @@ function taxOutput(){
     <p class="hint">${settings.mode==="entered"?"입력된 월별 금액, 정기결제, 감가상각비 및 원장 보험료 추정액을 반영했습니다.":`실적 기준 ${result.cutoff?result.cutoff+"월":"미설정"} · 평균 산정에 사용한 입력 월 ${result.baseline}개`}</p>`;
 }
 // ---------- 동료 원장님께 알려주기 (보상 없음, 숫자는 절대 담지 않음) ----------
-const SHARE_TEXT = "원장님, 택스차트 한번 써보세요. 매달 매출·비용만 적으면 연말 세금을 미리 보여줘요.";
+const SHARE_TEXT = "원장님, 택스차트 한번 써보세요. 매달 매출·비용만 적으면 연말 세금과 예상 세후소득(세금을 떼고 실제로 남는 돈)을 미리 보여줘요.";
 const SHARE_URL = "https://taxchart.kr";
 const SHARE_HIDE_KEY = "taxchart-share-hidden";
 function shareHidden(){ try { return localStorage.getItem(SHARE_HIDE_KEY) === "1"; } catch { return false; } }
