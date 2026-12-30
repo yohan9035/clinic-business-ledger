@@ -2070,7 +2070,7 @@ const oldConsentItem = '<label class="consent"><input type="checkbox" data-requi
 const consentItems = (member = false) => `<label class="consent"><input type="checkbox" data-required><span><a href="terms.html" target="_blank">이용약관</a>과 <a href="privacy.html" target="_blank">개인정보 처리방침</a>(국외 이전 포함)에 동의합니다. <em>(필수)</em></span></label>
   <div><label class="consent"><input type="checkbox" data-required><span>입력하신 정보는 택스닥터가 소득률 안내와 상담에 활용할 수 있습니다. <em>(필수 동의)</em></span></label>
   <details class="consentmore"><summary>자세히 보기</summary><ul>
-    <li><b>활용하는 곳</b> 〔사무소명〕의 한의원 담당 팀 택스닥터</li>
+    <li><b>활용하는 곳</b> 세무회계포레의 한의원 담당 팀 택스닥터</li>
     <li><b>활용 정보</b> 입력하신 매출·비용과 소득률, 상호, 이름, 연락처</li>
     <li><b>활용 목적</b> 소득률 안내, 상담, 소득률이 높을 때 비용 준비 안내자료 발송</li>
     <li><b>보유 기간</b> 회원 탈퇴 시까지</li>
@@ -2101,7 +2101,7 @@ function openConsentDialog(){
   dialog.className = "pwdialog consentdialog";
   dialog.setAttribute("aria-labelledby","consentTitle");
   dialog.innerHTML = `<form novalidate><h2 id="consentTitle">이용약관이 바뀌었습니다</h2>
-    <p class="hint">2027년 1월 6일부터 서비스 운영자가 〔사무소명〕으로 바뀌고, 새 이용약관과 개인정보 처리방침이 적용됩니다. 내용을 확인하고 동의해 주세요.</p>
+    <p class="hint">2027년 1월 6일부터 서비스 운영자가 세무회계포레로 바뀌고, 새 이용약관과 개인정보 처리방침이 적용됩니다. 내용을 확인하고 동의해 주세요.</p>
     <div class="consentbox">${consentItems(true)}</div>
     <p class="auth-message" role="alert"></p>
     <div class="pwbuttons"><button type="button" class="soft">나중에</button><button type="submit" class="primary">동의하고 계속</button></div></form>`;
