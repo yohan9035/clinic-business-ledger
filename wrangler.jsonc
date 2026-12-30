@@ -7,6 +7,12 @@
     "directory": "./",
     "not_found_handling": "404-page"
   },
+  // taxchart.kr 주소를 이 사이트에 연결합니다. main에 올라가면 배포할 때 적용됩니다.
+  "routes": [
+    { "pattern": "taxchart.kr", "custom_domain": true }
+  ],
+  // 임시 주소(workers.dev)도 확인용으로 계속 켜 둡니다.
+  "workers_dev": true,
   // main이 아닌 브랜치의 미리보기 빌드에 필요합니다. 없으면 빌드가 실패합니다.
   "previews": {}
 }
