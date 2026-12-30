@@ -781,11 +781,12 @@ function taxOutput(){
   const national=Math.max(0,gross-credit);
   const local=Math.floor(gross/10);
   const additional=national+local-numeric(settings.paid);
-  // 예상 세후소득 = 내 소득 (이월결손금은 실제로 나간 돈이 아니므로 빼지 않음) − 종합소득세 − 지방소득세
-  const afterTax=incomeBeforeLoss-national-local;
+  // 예상 세후소득 = 내 소득 (이월결손금은 실제로 나간 돈이 아니므로 빼지 않음) − 종합소득세 − 지방소득세 − 원장 본인 국민연금 1년 납입 추정액
+  // 원장 건강보험·장기요양은 이미 비용에 들어 있어 다시 빼지 않음. 국민연금은 소득공제 한도와 상관없이 낸 돈 전부를 뺌
+  const afterTax=incomeBeforeLoss-national-local-ownerPension;
   const incomeLabel=(joint?"내 몫 사업소득":"사업소득")+(numeric(settings.other)?" + 다른 종합소득":"");
   const line=(label,value,cls="")=>`<div class="${cls}"><span>${label}</span><strong>${value}</strong></div>`;
-  return `<div class="aftertax"><h2>예상 세후소득</h2><strong>${money(afterTax)}</strong><p>${incomeLabel} ${money(incomeBeforeLoss)} − 예상 세액 ${money(national+local)}</p></div>
+  return `<div class="aftertax"><h2>예상 세후소득</h2><strong>${money(afterTax)}</strong><p>${incomeLabel} ${money(incomeBeforeLoss)} − 예상 세액 ${money(national+local)}${ownerPension?` − 국민연금 ${money(ownerPension)}`:""}</p><p>세금과 원장님 본인 국민연금(추정)을 뺀 금액입니다. 건강보험료는 비용에 이미 들어 있습니다.</p></div>
     <h2>연말 예상 세액</h2>
     <div class="forecast taxred">예상 종합소득세와 지방소득세 합계<strong>${money(national+local)}</strong></div>
     <section class="tax-result-group"><h3>예상 소득</h3><div class="result">
