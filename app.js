@@ -2074,7 +2074,6 @@ const consentItems = (member = false) => `<label class="consent"><input type="ch
     <li><b>활용 정보</b> 입력하신 매출·비용과 소득률, 상호, 이름, 연락처</li>
     <li><b>활용 목적</b> 소득률 안내, 상담, 소득률이 높을 때 비용 준비 안내자료 발송</li>
     <li><b>보유 기간</b> 회원 탈퇴 시까지</li>
-    <li>세무기장 등을 권하는 광고는 보내지 않습니다.</li>
     <li>${member?"동의하지 않으실 수 있습니다.":"동의하지 않으실 수 있지만, 서비스에 필요한 항목이라 가입이 어렵습니다."}</li>
   </ul></details></div>`;
 const requiredChecked = box => [...box.querySelectorAll("[data-required]")].every(c => c.checked);
