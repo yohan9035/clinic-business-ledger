@@ -147,6 +147,11 @@ nav a.navguide{display:flex;align-items:center;gap:11px;color:var(--muted);paddi
 .vathalves{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .vatcheck .checkline,.vatgroup h4,.vatgroup .hint,.vatsum,.vatdeduct .hint,.vatdeduct .lab,.vatdeduct small{word-break:keep-all}
 .vatnew{display:flex;gap:9px;align-items:center;margin-top:12px;font-size:14.5px;font-weight:600;cursor:pointer;word-break:keep-all}.vatnew input{width:18px;height:18px;flex:none;accent-color:#1c2f96}.vatnotice p{margin-top:5px}
+.consentbox{display:grid;gap:10px}.consentbox[hidden]{display:none}.consent small{display:block;margin-top:2px;font-size:12px;line-height:1.5;color:var(--muted)}.consentdialog{width:min(460px,94vw)}.consentdialog .consent input{padding:0}
+.policynotice{margin:0;padding:9px 16px;background:#fff8e6;border-bottom:1px solid #f0dfb0;color:#5c4400;font-size:13px;line-height:1.5;text-align:center}.policynotice[hidden]{display:none}.policynotice a{color:#1d6fc0}
+.signed-out #gate{display:none}
+.consentmore{margin:4px 0 0 24px;font-size:12px;color:var(--muted)}.consentmore summary{cursor:pointer;width:max-content;text-decoration:underline;text-underline-offset:3px}.consentmore ul{margin:6px 0 0;padding:10px 12px 10px 26px;border-radius:8px;background:#f4f6fb;line-height:1.6}.consentmore b{color:#24324a;margin-right:4px}
+.consentall{gap:12px!important;padding:12px 14px;border:1.5px solid #1c2f96;border-radius:10px;background:#f4f6fb}.consent.consentall{font-size:16px!important;font-weight:700!important;color:#14213d;align-items:center}.consentall input{margin:0;width:20px;height:20px}.consentall small{font-weight:400}.consentmore.open{margin-left:0}
 
 /* 회원 목록: 광고 동의 거르기, 쪽 나누기 */
 .adchips{flex-basis:100%;align-items:center}.adlabel{font-size:13px;font-weight:600;color:var(--muted);margin-right:2px}.adlabel .highrate{margin-top:0}.adx{display:inline-block;margin-top:3px;font-size:12px;font-weight:700;border-radius:6px;padding:2px 8px;white-space:nowrap;background:#e9ebf0;color:#475067}.memberphone{color:#24324a}
