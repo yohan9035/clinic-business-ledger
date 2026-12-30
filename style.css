@@ -146,3 +146,4 @@ nav a.navguide{display:flex;align-items:center;gap:11px;color:var(--muted);paddi
 .vatnotice{margin:12px 0;padding:11px 14px;border-radius:10px;background:#fff6e5;color:#7a4f00;font-size:14.5px;line-height:1.6;word-break:keep-all}
 .vathalves{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .vatcheck .checkline,.vatgroup h4,.vatgroup .hint,.vatsum,.vatdeduct .hint,.vatdeduct .lab,.vatdeduct small{word-break:keep-all}
+.vatnew{display:flex;gap:9px;align-items:center;margin-top:12px;font-size:14.5px;font-weight:600;cursor:pointer;word-break:keep-all}.vatnew input{width:18px;height:18px;flex:none;accent-color:#1c2f96}.vatnotice p{margin-top:5px}
