@@ -781,13 +781,18 @@ function taxOutput(){
   const national=Math.max(0,gross-credit);
   const local=Math.floor(gross/10);
   const additional=national+local-numeric(settings.paid);
+  // 예상 세후소득 = 내 소득 (이월결손금은 실제로 나간 돈이 아니므로 빼지 않음) − 종합소득세 − 지방소득세
+  const afterTax=incomeBeforeLoss-national-local;
+  const incomeLabel=(joint?"내 몫 사업소득":"사업소득")+(numeric(settings.other)?" + 다른 종합소득":"");
   const line=(label,value,cls="")=>`<div class="${cls}"><span>${label}</span><strong>${value}</strong></div>`;
-  return `<div class="forecast">예상 종합소득세와 지방소득세 합계<strong>${money(national+local)}</strong></div>
+  return `<div class="aftertax"><h2>예상 세후소득</h2><strong>${money(afterTax)}</strong><p>${incomeLabel} ${money(incomeBeforeLoss)} − 예상 세액 ${money(national+local)}</p></div>
+    <h2>연말 예상 세액</h2>
+    <div class="forecast taxred">예상 종합소득세와 지방소득세 합계<strong>${money(national+local)}</strong></div>
     <section class="tax-result-group"><h3>예상 소득</h3><div class="result">
       ${line("연간 매출",money(result.sales))}
       ${line("연간 비용",money(result.cost))}
       ${line(joint?"공동사업 전체 사업소득":"사업소득",money(totalIncome))}
-      ${line("사업 소득률",rate(result.sales,totalIncome))}
+      ${line("사업 소득률",rate(result.sales,totalIncome),"taxred")}
       ${joint?line(`내 몫 사업소득 (손익분배비율 ${Number(joint.myShare)}%)`,money(businessIncome),"total"):""}
       ${numeric(settings.other)?line("다른 종합소득금액",money(numeric(settings.other))):""}
       ${lossInput?line("이월결손금 공제",money(lossApplied)):""}
@@ -828,7 +833,7 @@ function shareDialogHtml(){
   const canShare = typeof navigator.share === "function";
   return `<form method="dialog" class="sharehead"><span class="shareicon">${SHARE_ICON}</span><div><h2 id="shareTitle">동료 원장님께 알려주기</h2><p>아래 소개 문구와 주소를 카카오톡·문자로 보내 주세요.</p></div><button class="shareclose" aria-label="닫기">×</button></form>
     <div class="sharepreview" aria-label="보내질 메시지 미리보기"><p class="sharebubble">${SHARE_TEXT}</p>
-      <div class="sharelinkcard"><img src="assets/taxdoctor-logo.jpg" alt="" width="40" height="39"><div><strong>택스차트</strong><span>기록하면 세금이 보이는 차트 · taxchart.kr</span></div></div></div>
+      <div class="sharelinkcard"><img src="assets/taxdoctor-logo.jpg" alt="" width="40" height="39"><div><strong>택스차트</strong><span>세후소득 시뮬레이터 · taxchart.kr</span></div></div></div>
     <div class="shareactions">${canShare?`<button class="primary sharebig" type="button" data-share-native>${SHARE_ICON}카카오톡·문자로 보내기</button>`:""}
       <button class="${canShare?"soft":"primary sharebig"}" type="button" data-share-copy="all">소개 문구 + 주소 복사</button>
       <button class="soft" type="button" data-share-copy="url">주소만 복사</button></div>
@@ -948,7 +953,7 @@ function taxPage(){
     ${year>=2017?input("umbrella","연간 부금 납입액")+'<p class="hint">장부의 예상 병·의원 사업소득(이월결손금 차감 전)으로 한도를 정합니다. 다른 사업소득 합산, 부동산임대업 또는 종전 가입 규정이 적용되면 직접 산정한 공제액을 아래 항목으로 입력하세요.</p>':'<p class="hint">2016년 귀속분은 적용 공제액을 아래 항목에 직접 입력하세요.</p>'}</fieldset>
     <p class="hint">직접 추가하는 항목에는 공제 요건과 한도를 적용한 금액을 입력하세요. 자동 반영된 원장 국민연금은 중복 입력하지 마세요.</p>
     ${extraFields(s,"deduction","추가 소득공제")}${extraFields(s,"credit","국세 세액공제·감면")}${input("paid","기납부세액 합계 (국세·지방세)")}
-    </div></section><section class="panel"><h2>연말 예상 세액</h2><div id="taxResult" aria-live="polite">${taxOutput()}</div>
+    </div></section><section class="panel"><div id="taxResult" aria-live="polite">${taxOutput()}</div>
     <p class="hint">본인 기본공제 150만 원을 기본 적용합니다. 2026년 일반 누진세율을 선택한 연도에 공통 적용합니다. 지방소득세는 표준세율로 추정하며 지방세 공제·감면은 계산에 포함되지 않습니다.</p>
     <div class="sources"><a href="https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7873&mi=2227" target="_blank" rel="noopener">국세청 세율</a><a href="https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1021850161" target="_blank" rel="noopener">지방세법 제92조</a><a href="https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1022565429" target="_blank" rel="noopener">노란우산 공제한도</a></div></section></div>${shareCard()}`;
 }
@@ -2299,7 +2304,7 @@ function validBizNo(value){
   sum+=Math.floor(+d[8]*5/10);
   return (10-sum%10)%10===+d[9];
 }
-const gateBrand='<div class="brand"><span class="brandmark"><img src="assets/taxdoctor-logo.jpg" alt="택스닥터 로고"></span><div><strong>택스차트</strong><small>기록하면 세금이 보이는 차트</small></div></div>';
+const gateBrand='<div class="brand"><span class="brandmark"><img src="assets/taxdoctor-logo.jpg" alt="택스닥터 로고"></span><div><strong>택스차트</strong><small>세후소득 시뮬레이터</small></div></div>';
 function gateFooter(){
   return `<div class="gatefoot"><span>${safe(user?.email||"")}</span><span><button type="button" class="linkbtn" data-gate="logout">로그아웃</button><button type="button" class="linkbtn withdraw" data-gate="withdraw">회원 탈퇴</button></span></div>
     <a class="kakaobtn" href="https://pf.kakao.com/_LisPT/chat" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4C7 4 3 7.1 3 11c0 2.5 1.7 4.7 4.2 5.9l-.9 3.3c-.1.3.3.6.6.4l3.9-2.6c.4 0 .8.1 1.2.1 5 0 9-3.1 9-7S17 4 12 4z" fill="currentColor" stroke="none"/></svg>카카오톡으로 절세상담 · 문의하기</a><p class="hint gatecontact">문의: 택스닥터 석혜승원장 <a href="tel:01039275196">010-3927-5196</a></p>`;
